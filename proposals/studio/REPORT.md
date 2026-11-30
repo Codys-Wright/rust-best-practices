@@ -21,7 +21,7 @@ The groundwork is in place and verified: architect is published on its `lean` br
 |---|---|---|
 | Publish architect (`lean`, tagged) | **done, verified** | `cargo test --workspace --all-features` in the lean checkout: 68 passed, 0 failed, 5 ignored. `git ls-remote` shows `refs/heads/lean` and `refs/tags/lean-0.1.0`; `main` unchanged at `7e36656` |
 | One way to count lines | **done** | `proposals/studio/count.py`. On old Studio at `6985ad98f`: 1,361,314 non-test code lines, 218,700 test lines, 6,725 tests, 2,069,989 physical lines |
-| 0. Workspace, layout check, generator, telemetry, CI | pushed to `rw/step0-workspace`, worker is getting CI green (first run failed, second running) | not verified by me yet, not merged |
+| 0. Workspace, layout check, generator, telemetry | **done, verified, merged into `rewrite` (`4a4a2c4`)** | I ran `just ci` in the worker's tree (fmt, clippy `-D warnings` all targets, 24 tests, `cargo xtask layout`): exit 0. The worker pasted both deliberate layout failures (a bad edge; an implementation over the three-crate bound). CI file is present but not relied on: the self-hosted pool refuses pushes to non-main branches while the repo is public |
 | Spike: the typed-port processor graph | in progress (1 worker, thebattleship) | not verified |
 | Conformance tests in daw-lite | in progress (1 worker, thebattleship) | not verified |
 | Parity inventory (`PARITY.md`) | 3 of 5 slices in (`parity/dsp.md`, `instruments.md`, `music-lighting.md`); screens has a draft, project not pushed yet | each slice's line total re-counted by me with `count.py` and equal: 227,856, 167,496, 152,949 |
@@ -80,11 +80,22 @@ So for 548,000 of the 1.36 million lines, the honest estimate is roughly 427,000
 
 ## Recompile numbers
 
-None yet: `rewrite` has no crates.
+`cargo xtask layout --rebuilds` on `rewrite` at `4a4a2c4` (6 crates, 441 non-test lines):
+
+```text
+   3  contract  time
+   2  impl      system-clock
+   1  assembly  studio-engine
+   1  library   telemetry
+   0  app       engine
+   0  tool      xtask
+```
+
+Measured by a real edit, not `touch` (under kache a touch is a restore): editing `system-clock` recompiled itself, `studio-engine` and `engine`, in 0.30 s.
 
 ## Performance baselines
 
-None yet.
+In `PERF.md` on `rewrite`, with commands. Step 0, machine busy (load 23 to 38): first build 3 m 18 s; empty `target/` restored from kache 0.83 s; warm check 0.06 s; every test, warm, 0.27 s.
 
 ## From you, during the night
 
@@ -116,6 +127,7 @@ All reversible.
 
 - `proposals/studio/count.py`: one way to count lines.
 - (in progress) conformance tests as a built pattern in daw-lite.
+- To do, from step 0's report: the layout tool should take a per-kind cap (`impl-limit = 3`) so Studio's own `xtask/src/bound.rs` can go, should tell workspace crates from crates.io crates of the same name (`time`), and should expose its errors as a value; the guide should say to measure an edit with a real change, not `touch`, and that an app's end-to-end test lives in `tests/`.
 
 ## The machines
 
