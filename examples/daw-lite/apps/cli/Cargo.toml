@@ -1,0 +1,18 @@
+[package]
+name = "cli"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "daw: run actions from a terminal, or serve them to an agent over MCP"
+
+[package.metadata.style]
+kind = "app"
+
+[[bin]]
+name = "daw"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+ureq.workspace = true
+rosc.workspace = true

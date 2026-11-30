@@ -1,0 +1,18 @@
+[package]
+name = "transport-engine"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The transport as a Controller/Processor pair"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+transport.workspace = true
+rtrb.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

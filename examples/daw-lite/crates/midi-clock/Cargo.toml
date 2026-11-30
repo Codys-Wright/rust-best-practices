@@ -1,0 +1,12 @@
+[package]
+name = "midi-clock"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "MIDI clock from the transport, placed on exact sample frames"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+transport.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "transport"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The transport contract: its state as a function of time, its actions, its errors"
+
+[package.metadata.style]
+kind = "contract"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

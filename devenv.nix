@@ -14,7 +14,8 @@ let
   });
 in
 {
-  packages = [ pkgs.hyperfine ];
+  # alsa-lib: MIDI output in examples/daw-lite (midir).
+  packages = [ pkgs.hyperfine pkgs.alsa-lib ];
 
   # Builds go to the dev drive, not the main disk (fleet project-drives rule).
   env.CARGO_TARGET_DIR = "/run/media/Development/scratch/rust-best-practices-target";

@@ -31,13 +31,17 @@ let recovered: Result<String, ValidationError> = match request() {
 
 ## Topics
 
-The guide grows one topic at a time, in the order of Effect's docs.
+The guide grows one topic at a time. The first sections follow the order of Effect's docs; Real-time and Actions are our own.
 
+- [Getting Started](/getting-started/): the crate layout everything else assumes, and why builds depend on it.
 - [Error Management](/error-management/): what an error is, how to create, combine, recover from and show one.
+- [Requirements Management](/requirements-management/): services, what they need, and how they're built.
+- [Real-time](/real-time/): code with a deadline, and getting its state to a UI, OSC and MIDI without polling.
+- [Actions](/actions/): one list of everything the app can do, run the same way by the UI, the CLI and an agent.
 
 ## Every example is tested
 
-Every Rust example here is a complete program. Setup is folded away, and **Show the full program** expands it. `cargo test --doc` in `docs/tests` compiles and runs each one, folded lines included, and checks that examples marked as not compiling really don't. An example that drifts from the code it describes fails the build.
+Every Rust example here is a complete program. Setup is folded away, and **Show the full program** expands it. `cargo test --doc` in `docs/tests` compiles and runs each one, folded lines included, and checks that examples marked as not compiling really don't. An example that drifts from the code it describes fails the build. Excerpts quoted from an example app name their file, and are compiled and tested by that app.
 
 ```sh
 ddc serve                                                  # this site, with live reload
