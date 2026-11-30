@@ -125,6 +125,38 @@ impl Timeline {
     }
 }
 
+/// A copy of the timeline that can be edited here and kept in step with
+/// other people's copies.
+///
+/// Whoever holds one doesn't know how it's stored or merged. `timeline-doc`
+/// implements this over a shared document; a test can implement it over a
+/// plain [`Timeline`]. Changes and versions are opaque bytes: only the
+/// implementation that made them reads them.
+pub trait SharedTimeline {
+    /// The timeline to show and play.
+    fn view(&self) -> Timeline;
+
+    /// Run several actions as one step: all of them or none, one change to
+    /// send to the other copies, and one undo.
+    fn execute_all(&mut self, actions: &[TimelineAction]) -> Result<Vec<u8>, TimelineError>;
+
+    /// Take back this copy's own last step. Returns the change to send.
+    fn undo(&mut self) -> Option<Vec<u8>>;
+
+    /// Take in changes from other copies, as one batch.
+    fn import_all(&mut self, changes: &[Vec<u8>]);
+
+    /// What this copy has seen.
+    fn version(&self) -> Vec<u8>;
+
+    /// What this copy has that a copy at `their_version` lacks. `None` when
+    /// there's nothing (or `their_version` isn't a version).
+    fn missing_from(&self, their_version: &[u8]) -> Option<Vec<u8>>;
+
+    /// Everything, for a copy that has nothing.
+    fn everything(&self) -> Vec<u8>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

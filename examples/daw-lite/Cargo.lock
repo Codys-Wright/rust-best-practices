@@ -162,6 +162,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33ca55ee147b1926dbea904f50fe4902494e97bc742205abbbf10c709e43815f"
 
 [[package]]
+name = "architect"
+version = "0.1.0"
+dependencies = [
+ "architect-macros",
+ "futures-core",
+ "rtrb",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "triple_buffer",
+]
+
+[[package]]
+name = "architect-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "arg_enum_proc_macro"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -197,14 +220,14 @@ dependencies = [
 name = "assembly"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "clip-player",
  "midi",
  "midi-clock",
  "midi-port",
  "osc-out",
- "rt-stats",
+ "playback",
  "tokio",
- "tracing",
  "transport",
  "transport-engine",
 ]
@@ -716,10 +739,11 @@ dependencies = [
 name = "clip-player"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "midi",
+ "playback",
  "timeline",
  "transport",
- "triple_buffer",
 ]
 
 [[package]]
@@ -4280,6 +4304,7 @@ version = "0.1.0"
 name = "midi-clock"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "midi",
  "transport",
 ]
@@ -5467,6 +5492,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "playback"
+version = "0.1.0"
+dependencies = [
+ "architect",
+ "timeline",
+]
+
+[[package]]
 name = "plist"
 version = "1.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6165,13 +6198,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rt-stats"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "rtrb"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6591,14 +6617,16 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "assembly",
  "axum",
  "futures-util",
  "gossip-link",
- "rt-stats",
+ "playback",
  "serde_json",
  "session",
  "telemetry",
+ "timeline",
  "tokio",
  "tokio-stream",
  "tower-http",
@@ -7605,6 +7633,7 @@ dependencies = [
 name = "transport"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "schemars",
  "serde",
  "serde_json",
@@ -7615,11 +7644,10 @@ dependencies = [
 name = "transport-engine"
 version = "0.1.0"
 dependencies = [
- "rtrb",
+ "architect",
  "tokio",
- "tracing",
+ "tokio-stream",
  "transport",
- "triple_buffer",
 ]
 
 [[package]]

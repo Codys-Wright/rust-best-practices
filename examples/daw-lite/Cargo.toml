@@ -6,7 +6,7 @@ resolver = "3"
 members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
     "crates/timeline", "crates/timeline-doc", "crates/gossip-link",
-    "crates/midi", "crates/clip-player", "crates/rt-stats", "crates/telemetry",
+    "crates/midi", "crates/clip-player", "crates/playback", "crates/telemetry",
     "apps/assembly", "apps/session", "apps/server", "apps/cli", "apps/ui", "apps/web", "apps/desktop",
     "xtask",
 ]
@@ -15,7 +15,7 @@ members = [
 default-members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
     "crates/timeline", "crates/timeline-doc", "crates/gossip-link",
-    "crates/midi", "crates/clip-player", "crates/rt-stats", "crates/telemetry",
+    "crates/midi", "crates/clip-player", "crates/playback", "crates/telemetry",
     "apps/assembly", "apps/session", "apps/server", "apps/cli",
     "xtask",
 ]
@@ -26,7 +26,8 @@ publish = false
 
 # External crates a contract may depend on (xtask layout).
 [workspace.metadata.style]
-contract-allow = ["serde", "thiserror", "schemars"]
+# `architect` is the service macro; a contract uses it with no features, so it stays no_std.
+contract-allow = ["serde", "thiserror", "schemars", "architect", "futures-core"]
 
 [workspace.dependencies]
 transport = { path = "crates/transport" }
@@ -42,8 +43,12 @@ ui = { path = "apps/ui" }
 gossip-link = { path = "crates/gossip-link" }
 midi = { path = "crates/midi" }
 clip-player = { path = "crates/clip-player" }
-rt-stats = { path = "crates/rt-stats" }
+playback = { path = "crates/playback" }
 telemetry = { path = "crates/telemetry" }
+
+# The service and processor macros, from this repository. Each crate turns on
+# only what it uses: contracts none, pairs `rt`, the assembly `tracing`.
+architect = { path = "../../architect/crates/architect" }
 
 # Contracts are no_std: these build without std.
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }

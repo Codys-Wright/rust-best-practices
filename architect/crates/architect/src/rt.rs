@@ -194,20 +194,7 @@ use std::{
 
 use tokio::sync::watch;
 
-/// What a host needs to know about any processor, to list it.
-///
-/// `#[architect::processor]` implements this for the processor it generates.
-pub trait Processor {
-    /// A short name for meters and reports: "transport", "clip player".
-    const NAME: &'static str;
-
-    /// How many frames this processor delays its output by. A look-ahead
-    /// limiter says its look-ahead. A host adds these up, and that total is
-    /// what delay compensation shifts everything else by.
-    fn latency_frames(&self) -> u32 {
-        0
-    }
-}
+pub use crate::Processor;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic elsewhere mustn't stop the control side from working.
@@ -599,6 +586,104 @@ impl BlockRecorder {
     #[doc(hidden)]
     pub fn set_latency(&self, frames: u32) {
         self.0.latency_frames.store(frames, Relaxed);
+    }
+
+    /// The reporting side of this recorder, under `name`.
+    pub fn meter(&self, name: &'static str) -> Meter {
+        Meter { name, totals: self.0.clone() }
+    }
+}
+
+/// Something on a real-time thread that's timed: it can hand out its
+/// [`Meter`]. Generated processors and [`Timed`] both are.
+pub trait Metered {
+    fn meter(&self) -> Meter;
+}
+
+/// A hand-written processor with a stopwatch round it, so it's measured
+/// like a generated one. The name and the delay come from its
+/// [`Processor`] impl.
+///
+/// ```
+/// use architect::rt::{self, Metered, Processor};
+///
+/// struct Doubler;
+/// impl Processor for Doubler {
+///     const NAME: &'static str = "doubler";
+/// }
+/// impl Doubler {
+///     fn process(&mut self, sample: f32) -> f32 { sample * 2.0 }
+/// }
+///
+/// let mut doubler = rt::timed(Doubler);
+/// let budget_nanos = 5_333_333; // 256 frames at 48 kHz
+/// assert_eq!(doubler.timed(budget_nanos, |doubler| doubler.process(0.25)), 0.5);
+/// assert_eq!((doubler.meter().name(), doubler.meter().stats().blocks), ("doubler", 1));
+/// ```
+pub struct Timed<P> {
+    processor: P,
+    recorder: BlockRecorder,
+}
+
+/// Put a stopwatch round a hand-written processor. See [`Timed`].
+pub fn timed<P: Processor>(processor: P) -> Timed<P> {
+    let (_, recorder) = block_meter(P::NAME);
+    Timed { processor, recorder }
+}
+
+impl<P: Processor> Timed<P> {
+    /// Do one block's work and record how long it took, against
+    /// `budget_nanos` (the block's own length in time). Real-time safe.
+    #[inline]
+    pub fn timed<R>(&mut self, budget_nanos: u64, work: impl FnOnce(&mut P) -> R) -> R {
+        let began = Instant::now();
+        let result = work(&mut self.processor);
+        self.recorder.record(began.elapsed().as_nanos() as u64, budget_nanos);
+        self.recorder.set_latency(self.processor.latency_frames());
+        result
+    }
+}
+
+impl<P: Processor> Metered for Timed<P> {
+    fn meter(&self) -> Meter {
+        self.recorder.meter(P::NAME)
+    }
+}
+
+/// The meters of everything on one real-time thread, in the order it runs.
+/// Each processor is added as it's put in place, so the list a host reports
+/// can't drift from what actually runs:
+///
+/// ```
+/// # use architect::rt::{self, Processor};
+/// # struct Doubler; impl Processor for Doubler { const NAME: &'static str = "doubler"; }
+/// # struct Chain { doubler: rt::Timed<Doubler> }
+/// let mut meters = rt::Meters::new();
+/// let chain = Chain { doubler: meters.add(rt::timed(Doubler)) };
+/// # let _ = chain.doubler;
+/// assert_eq!(meters.into_vec()[0].name(), "doubler");
+/// ```
+#[derive(Default)]
+pub struct Meters(std::vec::Vec<Meter>);
+
+impl Meters {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Note `processor`'s meter and hand the processor straight back.
+    pub fn add<P: Metered>(&mut self, processor: P) -> P {
+        self.0.push(processor.meter());
+        processor
+    }
+
+    /// A meter that isn't a processor's: the whole thread, how late it was woken.
+    pub fn push(&mut self, meter: Meter) {
+        self.0.push(meter);
+    }
+
+    pub fn into_vec(self) -> std::vec::Vec<Meter> {
+        self.0
     }
 }
 

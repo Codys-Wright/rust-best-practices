@@ -228,6 +228,12 @@ pub fn expand(attr: TokenStream, input: ItemStruct) -> syn::Result<TokenStream> 
             }
         }
 
+        impl #rt::Metered for #processor {
+            fn meter(&self) -> #rt::Meter {
+                self.__meter.meter(<Self as #rt::Processor>::NAME)
+            }
+        }
+
         impl #controller {
             /// This processor's name, declared delay and block times, for whoever reports them.
             pub fn meter(&self) -> #rt::Meter {

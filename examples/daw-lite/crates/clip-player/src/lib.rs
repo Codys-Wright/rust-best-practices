@@ -7,21 +7,21 @@
 //!   the latest schedule and sends a note on where a clip starts and a note
 //!   off where it ends, on the exact frame.
 //!
-//! The schedule crosses in a triple buffer: three lists that the two sides
-//! pass around by swapping. The controller fills one and publishes it; the
-//! processor swaps to the newest. Nothing is copied, allocated or freed on
-//! the audio thread, the controller never waits, and if the document
-//! changes ten times in one block the processor sees only the last.
+//! The schedule is a **value**: only the newest matters. So it's marked
+//! `#[value]`, and crosses in a triple buffer: three lists that the two
+//! sides pass around by swapping. The controller fills one and publishes
+//! it; the processor swaps to the newest. Nothing is copied, allocated or
+//! freed on the audio thread, the controller never waits, and if the
+//! document changes ten times in one block the processor sees only the last.
+//!
+//! The controller implements the [`playback::Playback`] service.
 //!
 //! Each track plays one note ([`FIRST_NOTE`] and up) for as long as a clip
 //! on it is under the playhead.
 
-use std::sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}};
-
 use midi::{MidiEvent, MidiOut};
 use timeline::{Clip, ClipId, Timeline};
 use transport::Block;
-use triple_buffer::{Input, Output, triple_buffer};
 
 /// Track 0 plays this note, track 1 the next, and so on.
 pub const FIRST_NOTE: u8 = 60;
@@ -44,50 +44,51 @@ impl From<&Clip> for Voice {
     }
 }
 
+/// Plays the clips under the playhead.
+#[architect::processor(name = "clip player")]
+pub struct ClipPlayer {
+    /// What to play, sorted by clip id. Private, so `follow` is the one way in.
+    #[value]
+    #[init(Vec::new())]
+    schedule: Vec<Voice>,
+    /// How many clips are sounding right now.
+    #[measure]
+    pub sounding: u32,
+    /// The clips that have had a note on and no note off yet.
+    #[init([None; MAX_SOUNDING])]
+    voices: [Option<Voice>; MAX_SOUNDING],
+}
+
 /// Make the pair. The processor goes to the audio thread.
 pub fn clip_player() -> (ClipPlayerController, ClipPlayerProcessor) {
-    let (schedule_in, schedule) = triple_buffer(&Vec::new());
-    let sounding = Arc::new(AtomicU32::new(0));
-    (
-        ClipPlayerController { schedule: Arc::new(Mutex::new(schedule_in)), sounding: sounding.clone() },
-        ClipPlayerProcessor { schedule, sounding: [None; MAX_SOUNDING], count: sounding },
-    )
+    ClipPlayer::pair()
 }
 
 // ── the control half ─────────────────────────────────────────────────────
-
-#[derive(Clone)]
-pub struct ClipPlayerController {
-    schedule: Arc<Mutex<Input<Vec<Voice>>>>,
-    sounding: Arc<AtomicU32>,
-}
 
 impl ClipPlayerController {
     /// Play this timeline from now on. Call it whenever the document
     /// changes. It never waits for the audio thread, and can't fail.
     pub fn follow(&self, timeline: &Timeline) {
-        let mut schedule = self.schedule.lock().expect("schedule lock");
-        let voices = schedule.input_buffer_mut();
-        voices.clear();
-        voices.extend(timeline.clips().iter().map(Voice::from));
-        voices.sort_by_key(|voice| voice.id); // the processor looks clips up by id
-        schedule.publish();
+        self.set_schedule_with(|voices| {
+            voices.clear();
+            voices.extend(timeline.clips().iter().map(Voice::from));
+            voices.sort_by_key(|voice| voice.id); // the processor looks clips up by id
+        });
+    }
+}
+
+impl playback::Playback for ClipPlayerController {
+    fn follow(&self, timeline: &Timeline) {
+        ClipPlayerController::follow(self, timeline)
     }
 
-    /// Measurement: how many clips are sounding right now.
-    pub fn sounding(&self) -> u32 {
-        self.sounding.load(Ordering::Relaxed)
+    fn sounding(&self) -> u32 {
+        ClipPlayerController::sounding(self)
     }
 }
 
 // ── the real-time half ───────────────────────────────────────────────────
-
-pub struct ClipPlayerProcessor {
-    schedule: Output<Vec<Voice>>,
-    /// The clips that have had a note on and no note off yet.
-    sounding: [Option<Voice>; MAX_SOUNDING],
-    count: Arc<AtomicU32>,
-}
 
 impl ClipPlayerProcessor {
     /// One block. Real-time safe: no allocation, no locks, no waiting.
@@ -103,7 +104,7 @@ impl ClipPlayerProcessor {
 
         // Note off for what stops in this block: the clip ends here, was
         // moved away or removed, or the transport stopped.
-        for slot in &mut self.sounding {
+        for slot in &mut self.voices {
             let Some(was) = *slot else { continue };
             let now = voices.binary_search_by_key(&was.id, |voice| voice.id).ok().map(|at| voices[at]);
             *slot = match now {
@@ -112,7 +113,8 @@ impl ClipPlayerProcessor {
                     out.send(MidiEvent::note_off(frame_of(voice.end_beats), was.note)); // ends in this block, on this frame
                     None
                 }
-                _ => {
+                // Moved away, on another track now, or gone from the schedule.
+                Some(_) | None => {
                     out.send(MidiEvent::note_off(0, was.note));
                     None
                 }
@@ -124,7 +126,7 @@ impl ClipPlayerProcessor {
         for voice in voices.iter().filter(|voice| under_playhead(voice)) {
             let starts_here = voice.start_beats >= start;
             let carries_on = voice.end_beats > end;
-            if !(starts_here || carries_on) || self.sounding.iter().flatten().any(|s| s.id == voice.id) {
+            if !(starts_here || carries_on) || self.voices.iter().flatten().any(|s| s.id == voice.id) {
                 continue;
             }
             let on = MidiEvent::note_on(if starts_here { frame_of(voice.start_beats) } else { 0 }, voice.note, VELOCITY);
@@ -132,12 +134,12 @@ impl ClipPlayerProcessor {
                 // Shorter than a block: on and off inside it.
                 out.send(on);
                 out.send(MidiEvent::note_off(frame_of(voice.end_beats), voice.note));
-            } else if let Some(free) = self.sounding.iter_mut().find(|slot| slot.is_none()) {
+            } else if let Some(free) = self.voices.iter_mut().find(|slot| slot.is_none()) {
                 out.send(on);
                 *free = Some(*voice);
             }
         }
 
-        self.count.store(self.sounding.iter().flatten().count() as u32, Ordering::Relaxed);
+        self.sounding.set(self.voices.iter().flatten().count() as u32);
     }
 }

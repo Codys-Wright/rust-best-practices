@@ -5,58 +5,51 @@
 //!   It never allocates, locks or blocks.
 //! - [`TransportController`] is the handle everything else holds. It runs
 //!   actions, and hands out the state as a `watch` channel: subscribers are
-//!   woken when the state changes, and nobody polls.
+//!   woken when the state changes, and nobody polls. It implements the
+//!   [`transport::Transport`] service.
 //!
-//! Between them, each thing crosses the way its kind needs:
+//! The struct below says how each thing crosses, and `#[architect::processor]`
+//! writes the wiring:
 //!
-//! - **Actions are commands**: each must happen once, in order. They go in
-//!   through a lock-free queue.
-//! - **The state is a value**: only the latest matters. It comes out through
-//!   a triple buffer, so a change can never be lost to a full queue.
-//!
-//! One small thread (the pump) moves the latest state into the `watch`
-//! channel. It sleeps until the processor wakes it.
+//! - **Actions are commands**: each must happen once, in order. A queue.
+//! - **The state is a value**: only the latest matters. A slot that's
+//!   overwritten, so a change can never be lost to a full queue, and one
+//!   small thread that wakes subscribers.
+//! - **The clock is a measurement**: one number, read by anyone.
 
-use std::{
-    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
-    thread::{self, Thread},
-    time::Duration,
-};
-
-use rtrb::{Consumer, Producer, RingBuffer};
 use tokio::sync::watch;
-use triple_buffer::{Input, triple_buffer};
+use tokio_stream::wrappers::WatchStream;
 use transport::{Block, Micros, TransportAction, TransportError, TransportState};
+
+/// The transport: where playback is, and what moves it.
+#[architect::processor(name = "transport")]
+pub struct Transport {
+    /// Everything anyone can do to the transport. Private, so `execute` is
+    /// the one way in.
+    #[command(capacity = 64)]
+    actions: TransportAction,
+    /// Where playback is, as a model anyone can evaluate at any moment.
+    #[state]
+    pub state: TransportState,
+    /// The engine's clock: the time of the block being processed.
+    #[measure]
+    pub now: Micros,
+    /// What the state will be once everything already sent has been
+    /// applied. An action is checked against this, not against the state
+    /// subscribers last saw: two Plays sent within one block must not both pass.
+    #[control]
+    #[init(state)]
+    expected: TransportState,
+    /// Frames processed so far.
+    #[init(0)]
+    frames: u64,
+    sample_rate: u32,
+}
 
 /// Make the pair. The processor goes to the audio thread; clone the
 /// controller wherever it's needed.
 pub fn transport(initial: TransportState, sample_rate: u32) -> (TransportController, TransportProcessor) {
-    let (actions_in, actions) = RingBuffer::new(64);
-    let (latest, mut latest_out) = triple_buffer(&initial);
-    let (state_in, state) = watch::channel(initial);
-    let frames = Arc::new(AtomicU64::new(0));
-
-    let pump = thread::Builder::new()
-        .name("transport-pump".into())
-        .spawn(move || {
-            // Until nobody holds a controller or a subscription any more.
-            while !state_in.is_closed() {
-                if latest_out.updated() {
-                    state_in.send_replace(*latest_out.read());
-                }
-                // Sleeps until the processor unparks it (the timeout only
-                // notices that everyone has gone away).
-                thread::park_timeout(Duration::from_millis(250));
-            }
-        })
-        .expect("start the transport pump")
-        .thread()
-        .clone();
-
-    let sending = Sending { actions: actions_in, expected: initial };
-    let controller = TransportController { sending: Arc::new(Mutex::new(sending)), state, frames: frames.clone(), sample_rate };
-    let processor = TransportProcessor { state: initial, actions, latest, pump, frames, sample_rate };
-    (controller, processor)
+    Transport::pair(initial, sample_rate)
 }
 
 fn micros(frames: u64, sample_rate: u32) -> Micros {
@@ -65,92 +58,74 @@ fn micros(frames: u64, sample_rate: u32) -> Micros {
 
 // ── the real-time half ───────────────────────────────────────────────────
 
-pub struct TransportProcessor {
-    state: TransportState,
-    actions: Consumer<TransportAction>,
-    latest: Input<TransportState>,
-    pump: Thread,
-    frames: Arc<AtomicU64>,
-    sample_rate: u32,
-}
-
 impl TransportProcessor {
     /// Advance by one block of `frames` frames. Real-time safe.
     pub fn process(&mut self, frames: u32) -> Block {
-        let done = self.frames.load(Ordering::Relaxed);
-        let (start, end) = (micros(done, self.sample_rate), micros(done + u64::from(frames), self.sample_rate));
-        let before = self.state;
+        let (start, end) = (micros(self.frames, self.sample_rate), micros(self.frames + u64::from(frames), self.sample_rate));
+        let mut state = self.state.get();
 
         // Actions take effect on a block boundary.
-        while let Ok(action) = self.actions.pop() {
-            if let Ok(next) = self.state.apply(action, start) {
-                self.state = next;
+        while let Some(action) = self.actions.pop() {
+            if let Ok(next) = state.apply(action, start) {
+                state = next;
             }
         }
         // Reaching the end of the song stops the transport.
-        if self.state.ended_at(start) {
-            self.state = self.state.apply(TransportAction::Stop, start).unwrap_or(self.state);
+        if state.ended_at(start) {
+            state = state.apply(TransportAction::Stop, start).unwrap_or(state);
         }
-        if self.state != before {
-            self.latest.write(self.state); // a swap: it can't be full, and it can't block
-            self.pump.unpark(); // one wake-up, only when something changed
-        }
+        self.state.set(state); // tells subscribers, and only if it changed
 
-        self.frames.store(done + u64::from(frames), Ordering::Relaxed);
-        Block { frames, playing: self.state.playing, start_beats: self.state.position_at(start), end_beats: self.state.position_at(end) }
+        self.frames += u64::from(frames);
+        self.now.set(end);
+        Block { frames, playing: state.playing, start_beats: state.position_at(start), end_beats: state.position_at(end) }
     }
 }
 
 // ── the control half ─────────────────────────────────────────────────────
 
-/// The way in, and what the state will be once everything already sent has
-/// been applied. An action is checked against that, not against the state
-/// subscribers last saw: two Plays sent within one block must not both pass.
-struct Sending {
-    actions: Producer<TransportAction>,
-    expected: TransportState,
-}
-
-#[derive(Clone)]
-pub struct TransportController {
-    sending: Arc<Mutex<Sending>>,
-    state: watch::Receiver<TransportState>,
-    frames: Arc<AtomicU64>,
-    sample_rate: u32,
-}
-
 impl TransportController {
     /// Run an action. **Every** front end comes through here: the UI, the
     /// CLI, MCP, a control surface. The action is checked with the same
-    /// rule the processor applies, traced, then queued for the next block.
-    /// `Ok` means the processor will apply it.
-    #[tracing::instrument(name = "action", skip(self), err)]
+    /// rule the processor applies, then queued for the next block. `Ok`
+    /// means the processor will apply it.
+    ///
+    /// The span round each action comes from `architect::Traced`, where the
+    /// app is built.
     pub fn execute(&self, action: TransportAction) -> Result<(), TransportError> {
         let now = self.now();
-        let mut sending = self.sending.lock().expect("sending lock");
+        let mut expected = self.expected.lock(); // held across the check and the send
         // The same two steps the processor takes, with the same rules.
-        let mut expected = sending.expected;
-        if expected.ended_at(now) {
-            expected = expected.apply(TransportAction::Stop, now).unwrap_or(expected);
+        let mut state = *expected;
+        if state.ended_at(now) {
+            state = state.apply(TransportAction::Stop, now).unwrap_or(state);
         }
-        let next = expected.apply(action, now)?;
-        sending.actions.push(action).map_err(|_| TransportError::Busy)?;
-        sending.expected = next;
+        let next = state.apply(action, now)?;
+        self.send_actions(action).map_err(|_full| TransportError::Busy)?;
+        *expected = next;
         Ok(())
-    }
-
-    /// The latest state.
-    pub fn state(&self) -> TransportState {
-        *self.state.borrow()
     }
 
     /// The state as a channel: `changed().await` wakes when it changes.
     pub fn subscribe(&self) -> watch::Receiver<TransportState> {
-        self.state.clone()
+        self.subscribe_state()
+    }
+}
+
+impl transport::Transport for TransportController {
+    fn execute(&self, action: TransportAction) -> Result<(), TransportError> {
+        TransportController::execute(self, action)
     }
 
-    /// The engine's clock: the time of the block being processed.
-    pub fn now(&self) -> Micros {
-        micros(self.frames.load(Ordering::Relaxed), self.sample_rate)
+    fn state(&self) -> TransportState {
+        TransportController::state(self)
+    }
+
+    fn now(&self) -> Micros {
+        TransportController::now(self)
+    }
+
+    fn states(&self) -> architect::Subscription<TransportState> {
+        Box::pin(WatchStream::new(self.subscribe_state()))
     }
 }

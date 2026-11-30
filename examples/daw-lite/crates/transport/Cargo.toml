@@ -8,10 +8,16 @@ description = "The transport contract: its state as a function of time, its acti
 [package.metadata.style]
 kind = "contract"
 
+[features]
+# `FakeTransport`, for other crates' tests.
+fake = ["architect/fake"]
+
 [dependencies]
+architect.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 schemars.workspace = true
 
 [dev-dependencies]
+architect = { workspace = true, features = ["fake"] }
 serde_json.workspace = true

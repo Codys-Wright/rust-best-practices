@@ -21,6 +21,11 @@ pub struct MidiClock {
     was_playing: bool,
 }
 
+/// So the host can list it by name next to the generated processors.
+impl architect::Processor for MidiClock {
+    const NAME: &'static str = "midi clock";
+}
+
 impl MidiClock {
     pub fn process(&mut self, block: &Block, out: &mut impl MidiOut) {
         if block.playing != self.was_playing {

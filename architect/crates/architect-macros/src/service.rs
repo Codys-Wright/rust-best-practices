@@ -50,7 +50,19 @@ struct Method {
     output: Type,
     /// `#[fake(skip)]`: the fake panics if this is called.
     fake_skip: bool,
+    traced: Traced,
     docs: Vec<Attribute>,
+}
+
+/// `#[traced(..)]` on a method: how `Traced<T>` treats it.
+#[derive(Default)]
+struct Traced {
+    /// No span: for getters called many times a second.
+    skip: bool,
+    /// The span's name, in place of `Trait::method`.
+    name: Option<syn::LitStr>,
+    /// Arguments to record on the span (with `Debug`), by the name they were written with.
+    record: Vec<Ident>,
 }
 
 pub fn expand(mut tr: ItemTrait, options: Options) -> syn::Result<TokenStream> {
@@ -232,6 +244,35 @@ fn method(f: &mut TraitItemFn, local: bool) -> syn::Result<Method> {
     if let Some(error) = attr_error {
         return Err(error);
     }
+    // `#[traced(..)]` is ours too.
+    let mut traced = Traced::default();
+    let mut traced_error = None;
+    f.attrs.retain(|attr| {
+        if !attr.path().is_ident("traced") {
+            return true;
+        }
+        let parsed = attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("skip") {
+                traced.skip = true;
+                Ok(())
+            } else if meta.path.is_ident("name") {
+                traced.name = Some(meta.value()?.parse()?);
+                Ok(())
+            } else if meta.path.is_ident("record") {
+                meta.parse_nested_meta(|argument| {
+                    traced.record.push(argument.path.require_ident()?.clone());
+                    Ok(())
+                })
+            } else {
+                Err(meta.error("unknown option; the options are `skip`, `name = \"…\"` and `record(argument, …)`"))
+            }
+        });
+        traced_error = traced_error.take().or(parsed.err());
+        false
+    });
+    if let Some(error) = traced_error {
+        return Err(error);
+    }
     let docs = f.attrs.iter().filter(|attr| attr.path().is_ident("doc")).cloned().collect();
 
     let sig = &f.sig;
@@ -282,7 +323,10 @@ fn method(f: &mut TraitItemFn, local: bool) -> syn::Result<Method> {
         arg_types.push((*t.ty).clone());
         args.push(ident);
     }
-    Ok(Method { name: sig.ident.clone(), kind, args, arg_names, arg_types, output, sig, fake_skip, docs })
+    if let Some(unknown) = traced.record.iter().find(|recorded| !arg_names.contains(recorded)) {
+        return Err(syn::Error::new(unknown.span(), format!("`{unknown}` isn't an argument of `{}`", sig.ident)));
+    }
+    Ok(Method { name: sig.ident.clone(), kind, args, arg_names, arg_types, output, sig, fake_skip, traced, docs })
 }
 
 /// `X` in `impl Stream<Item = X> + …`.
@@ -315,6 +359,20 @@ fn borrows(ty: &Type) -> bool {
     let mut find = Find(false);
     find.visit_type(ty);
     find.0
+}
+
+/// `T` in `Subscription<T>` or `LocalSubscription<T>`.
+fn subscription_item(ty: &Type) -> Option<Type> {
+    let Type::Path(path) = ty else { return None };
+    let last = path.path.segments.last()?;
+    if last.ident != "Subscription" && last.ident != "LocalSubscription" {
+        return None;
+    }
+    let PathArguments::AngleBracketed(generics) = &last.arguments else { return None };
+    generics.args.iter().find_map(|argument| match argument {
+        GenericArgument::Type(item) => Some(item.clone()),
+        _ => None,
+    })
 }
 
 fn is_unit(ty: &Type) -> bool {
@@ -373,8 +431,18 @@ fn traced(name: &Ident, methods: &[Method], native_sig: &dyn Fn(&Method) -> Sign
     let methods = methods.iter().map(|m| {
         let sig = native_sig(m);
         let (n, args) = (&m.name, &m.args);
-        let span_name = format!("{name}::{n}");
-        let span = quote!(#t::tracing::info_span!(#span_name));
+        let call = quote!(<T as #name>::#n(&self.0, #(#args),*));
+        if m.traced.skip {
+            return quote!(#sig { #call });
+        }
+        let span_name = m.traced.name.as_ref().map(syn::LitStr::value).unwrap_or_else(|| format!("{name}::{n}"));
+        // Recorded arguments become fields, under the names they were written with.
+        let fields = m.traced.record.iter().map(|recorded| {
+            let at = m.arg_names.iter().position(|argument| argument == recorded).expect("checked when parsed");
+            let argument = &args[at];
+            quote!(#recorded = ?#argument)
+        });
+        let span = quote!(#t::tracing::info_span!(#span_name #(, #fields)*));
         // A method that returns `Result` records its error in the span.
         let returns_result = matches!(&m.output, Type::Path(path) if path.path.segments.last().is_some_and(|s| s.ident == "Result"));
         let record = if returns_result {
@@ -388,7 +456,6 @@ fn traced(name: &Ident, methods: &[Method], native_sig: &dyn Fn(&Method) -> Sign
         } else {
             quote!()
         };
-        let call = quote!(<T as #name>::#n(&self.0, #(#args),*));
         let body = match m.kind {
             Kind::Sync => quote! {
                 let __span = #span;
@@ -494,6 +561,10 @@ fn fake(vis: &syn::Visibility, name: &Ident, methods: &[Method], native_sig: &dy
                 }
                 quote!(#f::Vec<#item>)
             }
+            _ if subscription_item(&m.output).is_some() => {
+                let item = subscription_item(&m.output).expect("just checked");
+                quote!(#f::Vec<#item>)
+            }
             _ => {
                 if borrows(&m.output) {
                     return Err(can_not(m.output.span(), "it returns something borrowed, which an answer set in advance can't be"));
@@ -510,9 +581,10 @@ fn fake(vis: &syn::Visibility, name: &Ident, methods: &[Method], native_sig: &dy
         fields.push(quote!(#slot: #f::Mutex<::core::option::Option<#f::Box<#answer_fn>>>));
         field_inits.push(quote!(#slot: #f::Mutex::new(::core::option::Option::None)));
 
-        let setter_doc = match m.kind {
-            Kind::Stream { .. } => format!("Say what `{n}` yields: the answer's items are replayed as the stream. It's given the arguments of each call."),
-            _ => format!("Say what `{n}` returns. The answer is given the arguments of each call."),
+        let replays = matches!(m.kind, Kind::Stream { .. }) || subscription_item(&m.output).is_some();
+        let setter_doc = match replays {
+            true => format!("Say what `{n}` yields: the answer's items are replayed as the stream. It's given the arguments of each call."),
+            false => format!("Say what `{n}` returns. The answer is given the arguments of each call."),
         };
         setters.push(quote! {
             #[doc = #setter_doc]
@@ -536,6 +608,7 @@ fn fake(vis: &syn::Visibility, name: &Ident, methods: &[Method], native_sig: &dy
             Kind::Stream { .. } => quote!(#answer #f::replay(__answer)),
             // Answered before the future is made: the future holds only the answer.
             Kind::Async => quote!(#answer async move { __answer }),
+            Kind::Sync if subscription_item(&m.output).is_some() => quote!(#answer ::architect::__private::Box::pin(#f::replay(__answer))),
             Kind::Sync => quote!(#answer __answer),
         };
         impls.push(quote!(#sig { #body }));

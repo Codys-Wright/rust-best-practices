@@ -10,10 +10,9 @@ kind = "impl"
 
 [dependencies]
 transport.workspace = true
-rtrb.workspace = true
-triple_buffer.workspace = true
+architect = { workspace = true, features = ["rt"] }
 tokio = { workspace = true, features = ["sync"] }
-tracing.workspace = true
+tokio-stream.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

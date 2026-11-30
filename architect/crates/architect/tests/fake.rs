@@ -87,3 +87,21 @@ async fn a_call_with_no_answer_says_which_one() {
 fn a_skipped_method_panics_if_called() {
     let _ = FakeLibrary::new().name();
 }
+
+// A subscription someone can keep answers with the items to replay.
+#[architect::service(fake)]
+pub trait Tempo {
+    /// The tempo now, then each change.
+    fn tempos(&self) -> architect::Subscription<u32>;
+}
+
+#[tokio::test]
+async fn a_kept_subscription_replays_what_the_test_says() {
+    let fake = FakeTempo::new();
+    fake.on_tempos(|| vec![120, 90]);
+    let handle: TempoRef = Arc::new(fake);
+    // Owned: it can leave the scope the handle is in.
+    let tempos = { handle.tempos() };
+    drop(handle);
+    assert_eq!(tempos.collect::<Vec<_>>().await, [120, 90]);
+}

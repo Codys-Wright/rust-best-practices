@@ -8,7 +8,7 @@
 //! This crate has no networking. How the bytes travel is someone else's job.
 
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager, VersionVector};
-use timeline::{Clip, ClipId, Timeline, TimelineAction, TimelineError};
+use timeline::{Clip, ClipId, SharedTimeline, Timeline, TimelineAction, TimelineError};
 
 /// Where the document keeps things. Written and read through these names
 /// only, so a name can't be spelled two ways.
@@ -144,5 +144,39 @@ impl TimelineDoc {
 
     fn fields(&self, id: ClipId) -> Option<LoroMap> {
         self.doc.get_map(CLIPS).get(&key(id))?.into_container().ok()?.into_map().ok()
+    }
+}
+
+/// The contract, so whoever holds a timeline needn't know it's a Loro document.
+impl SharedTimeline for TimelineDoc {
+    fn view(&self) -> Timeline {
+        TimelineDoc::view(self)
+    }
+
+    fn execute_all(&mut self, actions: &[TimelineAction]) -> Result<Vec<u8>, TimelineError> {
+        TimelineDoc::execute_all(self, actions)
+    }
+
+    fn undo(&mut self) -> Option<Vec<u8>> {
+        TimelineDoc::undo(self)
+    }
+
+    fn import_all(&mut self, changes: &[Vec<u8>]) {
+        TimelineDoc::import_all(self, changes);
+    }
+
+    fn version(&self) -> Vec<u8> {
+        TimelineDoc::version(self).encode()
+    }
+
+    fn missing_from(&self, their_version: &[u8]) -> Option<Vec<u8>> {
+        let theirs = VersionVector::decode(their_version).ok()?;
+        // Only if we really have something they lack.
+        let ahead = TimelineDoc::version(self).partial_cmp(&theirs).is_none_or(|order| order.is_gt());
+        ahead.then(|| self.changes_since(&theirs))
+    }
+
+    fn everything(&self) -> Vec<u8> {
+        self.changes_since(&VersionVector::default())
     }
 }

@@ -2,29 +2,14 @@
 //! publishing new schedules of different sizes. Counted on the thread that
 //! runs it.
 
-use std::{alloc::{GlobalAlloc, Layout, System}, cell::Cell, sync::atomic::{AtomicBool, Ordering}};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use clip_player::clip_player;
 use midi::{MidiEvent, MidiOut};
 use timeline::{Clip, ClipId, Timeline};
 use transport::Block;
 
-thread_local! { static ALLOCATOR_CALLS: Cell<usize> = const { Cell::new(0) }; }
-
-struct Counting;
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = ALLOCATOR_CALLS.try_with(|n| n.set(n.get() + 1));
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        let _ = ALLOCATOR_CALLS.try_with(|n| n.set(n.get() + 1));
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: Counting = Counting;
+architect::rt::count_allocations!();
 
 struct Count(u64);
 impl MidiOut for Count {
@@ -50,12 +35,13 @@ fn processing_never_touches_the_allocator() {
 
     let mut out = Count(0);
     let block_beats = 256.0 / 48_000.0 * 2.0;
-    let before = ALLOCATOR_CALLS.with(Cell::get);
-    for n in 0..20_000u64 {
-        let start = (n as f64 * block_beats) % 64.0;
-        processor.process(&Block { frames: 256, playing: true, start_beats: start, end_beats: start + block_beats }, &mut out);
-    }
-    let calls = ALLOCATOR_CALLS.with(Cell::get) - before;
+    // Allocations and frees on this thread, while the other one publishes.
+    let ((), calls) = architect::rt::allocator_calls(|| {
+        for n in 0..20_000u64 {
+            let start = (n as f64 * block_beats) % 64.0;
+            processor.process(&Block { frames: 256, playing: true, start_beats: start, end_beats: start + block_beats }, &mut out);
+        }
+    });
 
     DONE.store(true, Ordering::Relaxed);
     editor.join().unwrap();

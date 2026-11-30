@@ -56,6 +56,12 @@ pub struct Opaque;
 pub trait Library {
     async fn title(&self, id: u64) -> Result<String, NotFound>;
     fn count(&self) -> usize;
+    /// Named for what it is to a person, with the arguments worth seeing.
+    #[traced(name = "rename", record(id, title))]
+    fn rename(&self, id: u64, title: &str, _quietly: bool) -> Result<(), NotFound>;
+    /// Called every frame: no span.
+    #[traced(skip)]
+    fn version(&self) -> u64;
     fn check(&self) -> Result<(), Opaque>;
     fn changes(&self) -> impl Stream<Item = u64> + Send;
 }
@@ -67,6 +73,12 @@ impl Library for OneSong {
     }
     fn count(&self) -> usize {
         1
+    }
+    fn rename(&self, id: u64, _title: &str, _quietly: bool) -> Result<(), NotFound> {
+        if id == 1 { Ok(()) } else { Err(NotFound(id)) }
+    }
+    fn version(&self) -> u64 {
+        3
     }
     fn check(&self) -> Result<(), Opaque> {
         Err(Opaque)
@@ -91,7 +103,15 @@ impl Subscriber for Seen {
     }
     fn new_span(&self, attributes: &span::Attributes<'_>) -> span::Id {
         let name = attributes.metadata().name().to_string();
-        self.lines.lock().unwrap().push(format!("span {name}"));
+        struct Fields(Vec<String>);
+        impl Visit for Fields {
+            fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+                self.0.push(format!(" {}={:?}", field.name(), value));
+            }
+        }
+        let mut fields = Fields(Vec::new());
+        attributes.record(&mut fields);
+        self.lines.lock().unwrap().push(format!("span {name}{}", fields.0.concat()));
         self.names.lock().unwrap().push(name);
         span::Id::from_u64(self.ids.fetch_add(1, Ordering::Relaxed) + 1)
     }
@@ -176,4 +196,19 @@ fn with_nobody_listening_a_traced_call_allocates_nothing() {
     }
     assert_eq!(ALLOCATIONS.with(Cell::get) - before, 0, "the wrapper is static dispatch: no box, no span when nothing subscribes");
     assert_eq!(songs, 2_000);
+}
+
+#[test]
+fn a_method_can_name_its_span_record_arguments_or_have_none() {
+    let library = Traced(OneSong);
+    let lines = seen(|| {
+        assert_eq!(library.rename(1, "Stille Nacht", true), Ok(()));
+        assert_eq!(library.rename(9, "x", false), Err(NotFound(9)));
+        assert_eq!(library.version(), 3);
+    });
+    assert_eq!(
+        lines,
+        ["span rename id=1 title=\"Stille Nacht\"", "span rename id=9 title=\"x\"", "event in rename: message=failed error=no song 9"],
+        "`version` is marked skip: it has no span"
+    );
 }

@@ -47,6 +47,8 @@ pub fn open(name: &str) -> (QueuedMidiOut, Arc<AtomicU64>) {
             while !events.is_abandoned() {
                 while let Ok(event) = events.pop() {
                     if let Some(port) = &mut port {
+                        // A message the OS won't take (the port's other end went
+                        // away) is dropped: MIDI has no way to send it later.
                         let _ = port.send(event.bytes());
                     }
                     count.fetch_add(1, Ordering::Relaxed);
@@ -54,7 +56,7 @@ pub fn open(name: &str) -> (QueuedMidiOut, Arc<AtomicU64>) {
                 thread::park_timeout(Duration::from_millis(250));
             }
         })
-        .expect("start the MIDI writer")
+        .expect("the operating system can start one more thread")
         .thread()
         .clone();
 

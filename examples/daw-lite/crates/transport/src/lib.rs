@@ -4,6 +4,7 @@
 //! - [`TransportState`]: where playback is, as a **function of time**.
 //! - [`TransportAction`]: everything anyone can do to the transport.
 //! - [`TransportState::apply`]: what each action does, and when it's refused.
+//! - [`Transport`]: the service. What everything outside the engine holds.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -12,6 +13,29 @@ use serde::{Deserialize, Serialize};
 
 /// Microseconds on the engine's clock.
 pub type Micros = u64;
+
+/// The transport, as everything outside the engine sees it: the server, an
+/// output, a test. Code that holds a [`TransportRef`] never rebuilds when the
+/// engine changes, and a test hands it a `FakeTransport`.
+#[architect::service(fake)]
+pub trait Transport {
+    /// Run an action. **Every** front end comes through here: the UI, the
+    /// CLI, MCP, a control surface. `Ok` means it will be applied; `Err` is
+    /// why it was refused.
+    #[traced(name = "action", record(action))]
+    fn execute(&self, action: TransportAction) -> Result<(), TransportError>;
+
+    /// The latest state.
+    #[traced(skip)]
+    fn state(&self) -> TransportState;
+
+    /// The engine's clock: the time of the block being processed.
+    #[traced(skip)]
+    fn now(&self) -> Micros;
+
+    /// The state now, then again each time it changes. Nobody polls.
+    fn states(&self) -> architect::Subscription<TransportState>;
+}
 
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 400.0;

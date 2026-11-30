@@ -9,13 +9,15 @@ description = "Builds the engine: the audio thread, the transport, the clip play
 kind = "assembly"
 
 [dependencies]
+# Contracts: what the apps are handed.
 transport.workspace = true
-transport-engine.workspace = true
+playback.workspace = true
 midi.workspace = true
-midi-clock.workspace = true
+# Implementations: named here and nowhere else.
+transport-engine.workspace = true
 clip-player.workspace = true
-rt-stats.workspace = true
+midi-clock.workspace = true
 midi-port.workspace = true
 osc-out.workspace = true
+architect = { workspace = true, features = ["rt", "tracing"] }
 tokio.workspace = true
-tracing.workspace = true

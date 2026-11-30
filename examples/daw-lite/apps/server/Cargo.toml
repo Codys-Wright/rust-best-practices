@@ -18,8 +18,11 @@ session.workspace = true
 gossip-link.workspace = true
 # Where spans and metrics go is set up by one function, in the telemetry crate.
 telemetry = { workspace = true, features = ["setup"] }
-rt-stats.workspace = true
+# Contracts: the server holds service handles, never an implementation.
 transport.workspace = true
+playback.workspace = true
+# `Deps`, and the meters the engine reports.
+architect = { workspace = true, features = ["rt", "serde"] }
 axum.workspace = true
 futures-util.workspace = true
 serde_json.workspace = true
@@ -27,3 +30,9 @@ tokio.workspace = true
 tokio-stream.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+# The hub is tested against the generated fakes: no engine, no network.
+transport = { workspace = true, features = ["fake"] }
+playback = { workspace = true, features = ["fake"] }
+timeline.workspace = true

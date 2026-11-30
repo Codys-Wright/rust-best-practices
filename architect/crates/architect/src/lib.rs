@@ -202,6 +202,49 @@ pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;
 /// What a `#[service(local)]` twin's subscription returns.
 pub type LocalBoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + 'a>>;
 
+/// A subscription someone can keep: a stream that owns what it needs, so it
+/// can be handed to a task or returned from a request handler.
+///
+/// ```
+/// use architect::Subscription;
+///
+/// #[architect::service]
+/// pub trait Transport {
+///     /// The tempo now, then again each time it changes.
+///     fn tempos(&self) -> Subscription<u32>;
+/// }
+/// # struct Fixed;
+/// # impl Transport for Fixed {
+/// #     fn tempos(&self) -> Subscription<u32> { Box::pin(futures_util::stream::iter([120])) }
+/// # }
+/// ```
+///
+/// It's a boxed stream: one allocation when someone subscribes, which is
+/// rare. A method that returns `impl Stream<Item = T> + Send` allocates
+/// nothing, but that stream borrows the service, so it has to be consumed
+/// where it was made. Use this one when the stream outlives the call.
+pub type Subscription<T> = BoxStream<'static, T>;
+
+/// A [`Subscription`] for a `#[service(local)]`: nothing has to be `Send`.
+pub type LocalSubscription<T> = LocalBoxStream<'static, T>;
+
+/// What a host needs to know about any processor, to list it.
+///
+/// `#[architect::processor]` implements this for the processor it
+/// generates. A processor written by hand implements it in three lines, and
+/// this trait is `no_std`, so a processor crate can stay `no_std` too.
+pub trait Processor {
+    /// A short name for meters and reports: "transport", "clip player".
+    const NAME: &'static str;
+
+    /// How many frames this processor delays its output by. A look-ahead
+    /// limiter says its look-ahead. A host adds these up, and that total is
+    /// what delay compensation shifts everything else by.
+    fn latency_frames(&self) -> u32 {
+        0
+    }
+}
+
 /// A service with a span round every call.
 ///
 /// With the `tracing` feature on, `#[service]` implements the trait for
