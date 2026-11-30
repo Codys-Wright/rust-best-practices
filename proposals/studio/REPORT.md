@@ -1,10 +1,22 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-11-30, 17:40 UTC: lighting is verified and merged; three workers were stopped by an account rate limit for about three hours and are resumed.
+Kept current by the orchestrator. Last updated: 2026-11-30, 19:00 UTC: lighting, the file readers and the old engine's reference data are verified and merged; Frame is on a branch of its own repository.
 
 ## Where things stand
 
-`rewrite` (`32829ee`) holds a working engine and three moved areas: 60 crates, the full local gate green (4,851 tests passed, 0 failed, 98 ignored), and it plays a click on the beat from its command line. Music, the dsp algorithms and the 14 lighting libraries are moved with their tests. By `count.py` the tree holds 185,149 non-test code lines; old Studio has 1,361,314, of which 296,563 are not carried, so roughly a sixth of what has to come across is here (the new tree is formatted wider, so the true share is a little higher). **0 of 94 parity rows are done**: nothing can open a project yet, there are no screens, and no reference render has been compared. The swap has not happened and its gate is far off.
+`rewrite` (`02744cd`) holds a working engine and four moved areas: 66 crates, the full local gate green (5,386 tests passed, 0 failed, 130 ignored), and it plays a click on the beat from its command line. Music, the dsp algorithms, the 14 lighting libraries and the project file readers (rpp, Ableton, Pro Tools, Logic, AAF/DAWproject) are moved with their tests. `reference/6985ad98f/` holds the old engine's golden lists (290 actions, the MCP tools) and the recipe for its seven reference renders (the WAVs are on thebattleship at `/run/media/Development/studio/reference/6985ad98f/renders`). **0 of 94 parity rows are done**: nothing can open a project yet, there are no screens, and no render from the new engine has been compared. The swap has not happened and its gate is far off.
+
+**Running now:** step 2 (thebattleship), the instruments port (airlock, `rw/port-instruments`), the dsp rename (thebattleship, `rw/dsp-names`).
+
+**Decided by you on 2026-11-30 (afternoon):**
+- Views sit with their feature (`features/project/mixer/mixer-view`), as the plan says; `features/ui/` holds only kit, navigator, performer. Views depend on contracts, never on an implementation, and port as they are apart from that redirection.
+- A feature's bare name is its contract's (`reverb`); the rest are `reverb-dsp` (algorithms), `reverb-engine` (processor), `reverb-view` (screen). `-params` and `-face` are gone. The dsp libraries are being renamed.
+- Frame leaves the tree: `FastTrackStudios/frame` is un-archived and has branch `from-studio` (`fbc6c20`, one commit past its `main`: the repository already matched Studio's copy apart from one manifest line). 59 tests pass there. `main` and the tags are untouched; merging and tagging are yours. The rewrite will pin `frame = { git = ..., rev = "fbc6c2031d9ac84c8f79fa793b603306d3afa1e6", features = ["host-scene", "live", "theme"] }`. Frame's repository pins an older architect than Studio; that only matters to a user of `frame-architect`.
+- app-shell is already its own repository; the rewrite pins the commit old Studio uses (`46a0d04`) until there is a tag.
+
+**Open from the merged work:**
+- The file readers return RPP text through `rpp::ReaperProject`; mapping that onto the new `track`/`item` contracts is step 2's. Pro Tools sessions with Omnisphere-family plug-ins no longer get the converted instrument until `plugin_bridge` is ported (its `convert` is now a parameter).
+- Reference: block-size renders, the Unbreakable session and the `template.rpp` round trip are not made. `arrangements.wav` and `multitrack-click.wav` have the same hash; not yet explained.
 
 **The stop, 14:24 to 17:10 UTC.** The step 2, file readers and reference workers all failed at 14:24 to 14:44 on the account's rate limit (`429 ... reset after 33h`, then `503 auth_unavailable` from the gateway). Nothing was lost: each left its work uncommitted in its worktree. You fixed sign-in at about 17:08; I resumed the same three threads, told to commit and push at every green point. Nothing ran for those three hours.
 
