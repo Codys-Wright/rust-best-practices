@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio crate graph</title>
+
+<style>
+  .sg { font-family: var(--font-sans); color: var(--foreground); font-size: 14px; line-height: 1.45; }
+  .sg h2 { font-size: 15px; font-weight: 600; margin: 22px 0 8px; }
+  .sg p { margin: 0 0 10px; color: var(--muted-foreground); }
+  .sg code { font-family: var(--font-mono); font-size: 12px; }
+
+  .sg .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sg .chip { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--foreground); cursor: pointer; }
+  .sg .chip:hover { border-color: var(--ring); }
+  .sg .chip:focus-visible, .sg .node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .sg .chip[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+
+  .sg .verdict { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .sg .box { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+  .sg .box .label { font-size: 12px; color: var(--muted-foreground); }
+  .sg .box .count { font-size: 30px; font-weight: 650; line-height: 1.1; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+  .sg .box.today .count { color: var(--destructive); }
+  .sg .box.plan .count { color: var(--success); }
+  .sg .box .which { font-size: 12.5px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  @media (max-width: 520px) { .sg .verdict { grid-template-columns: 1fr; } }
+
+  .sg .graph { position: relative; margin-top: 6px; }
+  .sg .layer { display: grid; grid-template-columns: 124px 1fr; gap: 8px; padding: 9px 0; border-top: 1px solid var(--border); }
+  .sg .layer:first-of-type { border-top: 0; }
+  .sg .layer .name { font-size: 12.5px; font-weight: 600; }
+  .sg .layer .name small { display: block; font-weight: 400; color: var(--muted-foreground); font-size: 11.5px; }
+  .sg .nodes { display: flex; flex-wrap: wrap; gap: 5px 5px; align-items: center; min-width: 0; }
+  .sg .area { font-size: 10.5px; color: var(--muted-foreground); margin: 0 1px 0 6px; }
+  .sg .area:first-child { margin-left: 0; }
+  .sg .node { font-family: var(--font-mono); font-size: 11px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); cursor: pointer; position: relative; z-index: 1; white-space: nowrap; }
+  .sg .node:hover { border-color: var(--ring); }
+  .sg .graph.picked .node { opacity: .42; }
+  .sg .graph.picked .node.self { opacity: 1; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .sg .graph.picked .node.rebuilds { opacity: 1; background: var(--warning-surface, var(--secondary)); border-color: var(--warning); }
+  .sg .graph.picked .node.needs { opacity: 1; border-color: var(--info); border-style: dashed; }
+  .sg svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; overflow: visible; }
+  .sg svg.edges path { fill: none; stroke-width: 1.2; }
+  .sg svg.edges path.up { stroke: var(--warning); opacity: .75; }
+  .sg svg.edges path.down { stroke: var(--info); opacity: .6; stroke-dasharray: 3 3; }
+  @media (max-width: 520px) { .sg .layer { grid-template-columns: 1fr; } }
+
+  .sg .key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted-foreground); margin: 8px 0 2px; }
+  .sg .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .sg .swatch { width: 14px; height: 12px; border-radius: 3px; border: 1px solid var(--border); display: inline-block; }
+  .sg .swatch.self { background: var(--primary); border-color: var(--primary); }
+  .sg .swatch.rebuilds { background: var(--warning-surface, var(--secondary)); border-color: var(--warning); }
+  .sg .swatch.needs { border-color: var(--info); border-style: dashed; }
+
+  .sg .detail { margin-top: 10px; }
+  .sg .detail .title { font-family: var(--font-mono); font-size: 14px; font-weight: 600; }
+  .sg .detail .kind { font-size: 12px; color: var(--muted-foreground); margin-left: 8px; }
+  .sg .detail .what { margin: 4px 0 8px; color: var(--foreground); }
+  .sg .detail .list { font-size: 12.5px; color: var(--muted-foreground); overflow-wrap: anywhere; margin-top: 4px; }
+  .sg .detail .list b { color: var(--foreground); font-weight: 600; }
+
+  .sg table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .sg th, .sg td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .sg th { font-weight: 600; font-size: 12px; color: var(--muted-foreground); }
+  .sg td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sg .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="sg" id="sg">
+  <p>Pick a change, or click any crate. Amber is everything that recompiles; dashed blue is what the crate needs.</p>
+  <div class="chips" id="chips" role="group" aria-label="Changes to try"></div>
+  <div class="verdict" id="verdict" aria-live="polite"></div>
+
+  <h2>The proposed graph, <span id="total"></span></h2>
+  <div class="key">
+    <span><i class="swatch self"></i>the crate you edit</span>
+    <span><i class="swatch rebuilds"></i>recompiles</span>
+    <span><i class="swatch needs"></i>what it depends on</span>
+  </div>
+  <div class="graph" id="graph"><svg class="edges" id="edges" aria-hidden="true"></svg></div>
+  <div class="box detail" id="detail"></div>
+
+  <h2>What an edit recompiles, by kind of crate</h2>
+  <div class="scroll"><table id="kinds"></table></div>
+
+  <h2>The one rule: what each kind may depend on</h2>
+  <div class="scroll"><table id="rules"></table></div>
+</div>
+<script>
+const DATA = {"order":["time","processor","audio","midi","dmx","video","param","presence","transport","tempo-map","track","item","take","routing","fx-chain","automation","marker","mix","media","recording","project","audio-item","midi-item","chart-item","cue-item","video-item","audio-item-doc","midi-item-doc","chart-item-doc","cue-item-doc","video-item-doc","audio-item-player","midi-item-player","guide-player","cue-player","video-player","lane","audio-lane","midi-lane","chart-lane","cue-lane","video-lane","graph-engine","transport-engine","mixer-engine","fx-host","automation-engine","recorder","clap-host","audio-device","midi-device","media-store","peak-cache","project-doc","doc-kit","session","gossip-link","ws-link","telemetry","dsp-core","resample","stretch","stretch-pv","stretch-hq","reverb-params","reverb","reverb-face","eq-params","eq","eq-face","comp-params","comp","comp-face","delay-params","delay","delay-face","meter","hits","pitch-detect","plugin-shell","rig","sampler-library","sampler-core","sampler","amp-sim","synth","keys","rig-view","chart","keyflow-lang","engraver","musx","chart-view","fixture","show","colour","beams","light-effects","show-player","dmx-artnet","dmx-usb","daslight-import","lighting-view","stage-viz","rpp","dawproject","project-import","reaper-bridge","studio-engine","studio-screens","fx-plugins","signal-plugin","ui-kit","timeline-view","mixer-view","fx-view","midi-editor","transport-bar","studio","studio-web","engine","studio-mcp","reaper-host","reaper-extension"],"crates":{"time":{"kind":"contract","area":"foundation","deps":[],"what":"Beats, seconds, frames and spans of them","rebuilds":["amp-sim","audio-item","audio-item-doc","audio-item-player","audio-lane","automation","automation-engine","chart","chart-item","chart-item-doc","chart-lane","chart-view","clap-host","comp","cue-item","cue-item-doc","cue-lane","cue-player","daslight-import","delay","engine","engraver","eq","fx-host","fx-plugins","graph-engine","guide-player","item","keyflow-lang","keys","lane","lighting-view","marker","meter","midi","midi-device","midi-editor","midi-item","midi-item-doc","midi-item-player","midi-lane","mixer-engine","musx","plugin-shell","processor","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","recorder","recording","reverb","sampler","sampler-core","sampler-library","show","show-player","signal-plugin","stage-viz","studio","studio-engine","studio-screens","studio-web","synth","take","tempo-map","timeline-view","transport","transport-bar","transport-engine","video","video-item","video-item-doc","video-lane","video-player"]},"processor":{"kind":"contract","area":"foundation","deps":["time"],"what":"The real-time contract: Processor, Block, ports, declared latency","rebuilds":["amp-sim","audio-item-player","automation-engine","clap-host","comp","cue-player","delay","engine","eq","fx-host","fx-plugins","graph-engine","guide-player","keys","meter","midi-item-player","mixer-engine","plugin-shell","recorder","reverb","sampler","show-player","signal-plugin","studio-engine","synth","transport-engine","video-player"]},"audio":{"kind":"contract","area":"foundation","deps":[],"what":"Audio buffers and channel layouts","rebuilds":["amp-sim","audio-device","audio-item-player","clap-host","comp","delay","dsp-core","engine","eq","fx-plugins","graph-engine","guide-player","hits","keys","meter","mixer-engine","peak-cache","pitch-detect","plugin-shell","recorder","resample","reverb","sampler","sampler-core","signal-plugin","stretch","stretch-hq","stretch-pv","studio-engine","synth"]},"midi":{"kind":"contract","area":"foundation","deps":["time"],"what":"MIDI events","rebuilds":["clap-host","engine","fx-plugins","graph-engine","keys","midi-device","midi-editor","midi-item","midi-item-doc","midi-item-player","midi-lane","plugin-shell","project-import","reaper-extension","sampler","sampler-core","sampler-library","signal-plugin","studio","studio-engine","studio-screens","studio-web","synth"]},"dmx":{"kind":"contract","area":"foundation","deps":[],"what":"DMX universes and frames","rebuilds":["cue-player","dmx-artnet","dmx-usb","engine","show-player","studio-engine"]},"video":{"kind":"contract","area":"foundation","deps":["time"],"what":"Video frames","rebuilds":["engine","studio-engine","video-player"]},"param":{"kind":"contract","area":"foundation","deps":[],"what":"A parameter: range, unit, text form, smoothing","rebuilds":["amp-sim","automation","automation-engine","clap-host","comp","comp-face","comp-params","delay","delay-face","delay-params","engine","eq","eq-face","eq-params","fx-chain","fx-host","fx-plugins","fx-view","keys","mix","mixer-engine","mixer-view","plugin-shell","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","reverb","reverb-face","reverb-params","rig","rig-view","signal-plugin","studio","studio-engine","studio-screens","studio-web","synth"]},"presence":{"kind":"contract","area":"foundation","deps":[],"what":"What one person is doing right now","rebuilds":["engine","reaper-extension","reaper-host","session","studio","studio-engine","studio-screens","studio-web","timeline-view"]},"transport":{"kind":"contract","area":"project","deps":["time"],"what":"Play, stop, seek, loop: the model of where playback is","rebuilds":["engine","reaper-bridge","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web","timeline-view","transport-bar","transport-engine"]},"tempo-map":{"kind":"contract","area":"project","deps":["time"],"what":"Tempo and time signature over time","rebuilds":["engine","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web","timeline-view","transport-bar","transport-engine"]},"track":{"kind":"contract","area":"project","deps":[],"what":"A track: id, name, order, folder. Knows nothing about what's on it","rebuilds":["audio-item","audio-item-doc","audio-item-player","audio-lane","chart-item","chart-item-doc","chart-lane","cue-item","cue-item-doc","cue-lane","cue-player","engine","fx-chain","fx-host","fx-view","graph-engine","guide-player","item","lane","midi-editor","midi-item","midi-item-doc","midi-item-player","midi-lane","mix","mixer-engine","mixer-view","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","recorder","recording","routing","studio","studio-engine","studio-screens","studio-web","take","timeline-view","video-item","video-item-doc","video-lane","video-player"]},"item":{"kind":"contract","area":"project","deps":["time","track"],"what":"Anything placed on a track: where, how long, play rate, fades, and which kind it is","rebuilds":["audio-item","audio-item-doc","audio-item-player","audio-lane","chart-item","chart-item-doc","chart-lane","cue-item","cue-item-doc","cue-lane","cue-player","engine","guide-player","lane","midi-editor","midi-item","midi-item-doc","midi-item-player","midi-lane","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web","take","timeline-view","video-item","video-item-doc","video-lane","video-player"]},"take":{"kind":"contract","area":"project","deps":["item"],"what":"Alternatives of one item, and comping","rebuilds":["engine","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web","timeline-view"]},"routing":{"kind":"contract","area":"project","deps":["track"],"what":"Sends, buses and channel maps","rebuilds":["engine","graph-engine","mixer-engine","mixer-view","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web"]},"fx-chain":{"kind":"contract","area":"project","deps":["track","param"],"what":"The processors on a track: order, bypass, parameter values","rebuilds":["engine","fx-host","fx-view","mixer-view","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web"]},"automation":{"kind":"contract","area":"project","deps":["time","param"],"what":"A parameter's value over time","rebuilds":["automation-engine","engine","project-doc","studio-engine"]},"marker":{"kind":"contract","area":"project","deps":["time"],"what":"Markers and regions","rebuilds":["engine","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web","timeline-view"]},"mix":{"kind":"contract","area":"project","deps":["track","param"],"what":"Volume, pan, mute, solo, groups","rebuilds":["engine","mixer-engine","mixer-view","project-doc","project-import","reaper-bridge","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web"]},"media":{"kind":"contract","area":"project","deps":[],"what":"A media file: id, content hash, metadata, and the service that finds it","rebuilds":["audio-item","audio-item-doc","audio-item-player","audio-lane","engine","media-store","peak-cache","project-import","reaper-extension","recorder","recording","studio","studio-engine","studio-screens","studio-web","video-item","video-item-doc","video-lane","video-player"]},"recording":{"kind":"contract","area":"project","deps":["track","time","media"],"what":"Arming, punching, what a recording pass produces","rebuilds":["engine","recorder","studio-engine"]},"project":{"kind":"contract","area":"project","deps":[],"what":"A project's identity and settings; opening and saving","rebuilds":["engine","project-doc","studio-engine"]},"audio-item":{"kind":"contract","area":"items","deps":["item","media"],"what":"Audio on a track: its source, gain, pitch, stretch mode","rebuilds":["audio-item-doc","audio-item-player","audio-lane","engine","project-import","reaper-extension","studio","studio-engine","studio-screens","studio-web"]},"midi-item":{"kind":"contract","area":"items","deps":["item","midi"],"what":"Notes and controller data on a track","rebuilds":["engine","midi-editor","midi-item-doc","midi-item-player","midi-lane","project-import","reaper-extension","studio","studio-engine","studio-screens","studio-web"]},"chart-item":{"kind":"contract","area":"items","deps":["item","chart"],"what":"Chart data on a track: sections, chords, lyrics","rebuilds":["chart-item-doc","chart-lane","engine","guide-player","reaper-extension","studio","studio-engine","studio-screens","studio-web"]},"cue-item":{"kind":"contract","area":"items","deps":["item","show"],"what":"Lighting cues on a track","rebuilds":["cue-item-doc","cue-lane","cue-player","engine","reaper-extension","studio","studio-engine","studio-screens","studio-web"]},"video-item":{"kind":"contract","area":"items","deps":["item","media"],"what":"Video on a track","rebuilds":["engine","reaper-extension","studio","studio-engine","studio-screens","studio-web","video-item-doc","video-lane","video-player"]},"audio-item-doc":{"kind":"impl","area":"items","deps":["audio-item","doc-kit"],"what":"Audio items in the shared document","rebuilds":["engine","studio-engine"]},"midi-item-doc":{"kind":"impl","area":"items","deps":["midi-item","doc-kit"],"what":"MIDI items in the shared document","rebuilds":["engine","studio-engine"]},"chart-item-doc":{"kind":"impl","area":"items","deps":["chart-item","chart","doc-kit"],"what":"Chart items in the shared document","rebuilds":["engine","studio-engine"]},"cue-item-doc":{"kind":"impl","area":"items","deps":["cue-item","show","doc-kit"],"what":"Cue items in the shared document","rebuilds":["engine","studio-engine"]},"video-item-doc":{"kind":"impl","area":"items","deps":["video-item","doc-kit"],"what":"Video items in the shared document","rebuilds":["engine","studio-engine"]},"audio-item-player":{"kind":"impl","area":"items","deps":["audio-item","item","media","audio","processor","stretch","resample"],"what":"Plays audio items: reads the file, applies play rate through the stretch contract","rebuilds":["engine","studio-engine"]},"midi-item-player":{"kind":"impl","area":"items","deps":["midi-item","item","midi","processor"],"what":"Plays MIDI items, sample-exact","rebuilds":["engine","studio-engine"]},"guide-player":{"kind":"impl","area":"items","deps":["chart-item","chart","audio","processor"],"what":"Click and spoken guide from chart items","rebuilds":["engine","studio-engine"]},"cue-player":{"kind":"impl","area":"items","deps":["cue-item","show","dmx","processor"],"what":"Fires lighting cues from the timeline as DMX","rebuilds":["engine","studio-engine"]},"video-player":{"kind":"impl","area":"items","deps":["video-item","media","video","processor"],"what":"Decodes and presents video items","rebuilds":["engine","studio-engine"]},"lane":{"kind":"ui","area":"items","deps":["item","time","ui-kit"],"what":"How an item kind draws itself on the timeline: the one trait a lane implements","rebuilds":["audio-lane","chart-lane","cue-lane","midi-lane","reaper-extension","studio","studio-screens","studio-web","timeline-view","video-lane"]},"audio-lane":{"kind":"ui","area":"items","deps":["audio-item","lane","ui-kit"],"what":"Waveforms","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"midi-lane":{"kind":"ui","area":"items","deps":["midi-item","lane","ui-kit"],"what":"Note previews","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"chart-lane":{"kind":"ui","area":"items","deps":["chart-item","chart","lane","ui-kit"],"what":"Sections and chords along the timeline","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"cue-lane":{"kind":"ui","area":"items","deps":["cue-item","show","lane","ui-kit"],"what":"Cue blocks along the timeline","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"video-lane":{"kind":"ui","area":"items","deps":["video-item","lane","ui-kit"],"what":"Thumbnails","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"graph-engine":{"kind":"impl","area":"engine","deps":["processor","audio","midi","routing","time"],"what":"Runs processors in order: buffers, delay compensation, timing of every one","rebuilds":["engine","studio-engine"]},"transport-engine":{"kind":"impl","area":"engine","deps":["transport","tempo-map","processor"],"what":"The transport as a Controller/Processor pair","rebuilds":["engine","studio-engine"]},"mixer-engine":{"kind":"impl","area":"engine","deps":["mix","routing","processor","audio"],"what":"Summing, sends, pan law, metering","rebuilds":["engine","studio-engine"]},"fx-host":{"kind":"impl","area":"engine","deps":["fx-chain","param","processor"],"what":"Runs a track's chain: finds each processor by kind in a registry the assembly fills","rebuilds":["engine","studio-engine"]},"automation-engine":{"kind":"impl","area":"engine","deps":["automation","param","processor"],"what":"Parameter curves, sample-exact","rebuilds":["engine","studio-engine"]},"recorder":{"kind":"impl","area":"engine","deps":["recording","media","audio","processor"],"what":"Captures input to media, off the audio thread","rebuilds":["engine","studio-engine"]},"clap-host":{"kind":"impl","area":"engine","deps":["processor","param","audio","midi"],"what":"Hosts other people's CLAP plug-ins as processors","rebuilds":["engine","studio-engine"]},"audio-device":{"kind":"impl","area":"engine","deps":["audio"],"what":"The sound card (CPAL, PipeWire, CoreAudio)","rebuilds":["engine","studio-engine"]},"midi-device":{"kind":"impl","area":"engine","deps":["midi"],"what":"MIDI ports","rebuilds":["engine","studio-engine"]},"media-store":{"kind":"impl","area":"engine","deps":["media"],"what":"Where media files live; fetches by content hash","rebuilds":["engine","studio-engine"]},"peak-cache":{"kind":"impl","area":"engine","deps":["media","audio"],"what":"Waveform overviews, built once per file","rebuilds":["engine","studio-engine"]},"project-doc":{"kind":"impl","area":"engine","deps":["track","item","take","routing","fx-chain","automation","marker","mix","tempo-map","project","doc-kit"],"what":"The project as a shared document; written by diffing, so it names no action","rebuilds":["engine","studio-engine"]},"doc-kit":{"kind":"library","area":"engine","deps":[],"what":"Helpers over Loro: maps by id, write-by-diff, versions","rebuilds":["audio-item-doc","chart-item-doc","cue-item-doc","engine","midi-item-doc","project-doc","studio-engine","video-item-doc"]},"session":{"kind":"library","area":"engine","deps":["presence"],"what":"What every participant holds: frames, presence, repair","rebuilds":["engine","reaper-extension","reaper-host","studio","studio-engine","studio-screens","studio-web"]},"gossip-link":{"kind":"library","area":"engine","deps":[],"what":"Carries frames peer to peer (iroh-gossip)","rebuilds":["engine","studio"]},"ws-link":{"kind":"library","area":"engine","deps":[],"what":"Carries frames to a browser (WebSocket)","rebuilds":["engine","studio-web"]},"telemetry":{"kind":"library","area":"engine","deps":[],"what":"Every metric's name, and the one setup function","rebuilds":["engine","studio","studio-engine","studio-mcp"]},"dsp-core":{"kind":"library","area":"sound","deps":["audio"],"what":"Filters, delay lines, oversampling, SIMD maths","rebuilds":["amp-sim","comp","delay","engine","eq","fx-plugins","keys","reverb","sampler","sampler-core","signal-plugin","stretch-hq","stretch-pv","studio-engine","synth"]},"resample":{"kind":"library","area":"sound","deps":["audio"],"what":"Sample-rate conversion","rebuilds":["audio-item-player","engine","studio-engine"]},"stretch":{"kind":"contract","area":"sound","deps":["audio"],"what":"Change length without pitch, or pitch without length: the trait","rebuilds":["audio-item-player","engine","stretch-hq","stretch-pv","studio-engine"]},"stretch-pv":{"kind":"impl","area":"sound","deps":["stretch","dsp-core"],"what":"Phase-vocoder stretching","rebuilds":["engine","studio-engine"]},"stretch-hq":{"kind":"impl","area":"sound","deps":["stretch","dsp-core"],"what":"The slow, high-quality stretcher for offline renders","rebuilds":["engine","studio-engine"]},"reverb-params":{"kind":"contract","area":"sound","deps":["param"],"what":"Reverb: its parameters and presets","rebuilds":["engine","fx-plugins","reaper-extension","reverb","reverb-face","studio","studio-engine","studio-screens","studio-web"]},"reverb":{"kind":"impl","area":"sound","deps":["reverb-params","processor","audio","dsp-core"],"what":"The reverb algorithms and their processor","rebuilds":["engine","fx-plugins","studio-engine"]},"reverb-face":{"kind":"ui","area":"sound","deps":["reverb-params","ui-kit"],"what":"The reverb's panel","rebuilds":["fx-plugins","reaper-extension","studio","studio-screens","studio-web"]},"eq-params":{"kind":"contract","area":"sound","deps":["param"],"what":"EQ: bands, shapes, presets","rebuilds":["engine","eq","eq-face","fx-plugins","reaper-extension","studio","studio-engine","studio-screens","studio-web"]},"eq":{"kind":"impl","area":"sound","deps":["eq-params","processor","audio","dsp-core"],"what":"The EQ and its processor","rebuilds":["engine","fx-plugins","studio-engine"]},"eq-face":{"kind":"ui","area":"sound","deps":["eq-params","ui-kit"],"what":"The EQ's panel","rebuilds":["fx-plugins","reaper-extension","studio","studio-screens","studio-web"]},"comp-params":{"kind":"contract","area":"sound","deps":["param"],"what":"Compressor, limiter, gate: parameters","rebuilds":["comp","comp-face","engine","fx-plugins","reaper-extension","studio","studio-engine","studio-screens","studio-web"]},"comp":{"kind":"impl","area":"sound","deps":["comp-params","processor","audio","dsp-core"],"what":"Dynamics processors","rebuilds":["engine","fx-plugins","studio-engine"]},"comp-face":{"kind":"ui","area":"sound","deps":["comp-params","ui-kit"],"what":"The dynamics panels","rebuilds":["fx-plugins","reaper-extension","studio","studio-screens","studio-web"]},"delay-params":{"kind":"contract","area":"sound","deps":["param"],"what":"Delay: parameters","rebuilds":["delay","delay-face","engine","fx-plugins","reaper-extension","studio","studio-engine","studio-screens","studio-web"]},"delay":{"kind":"impl","area":"sound","deps":["delay-params","processor","audio","dsp-core"],"what":"Delays and their processor","rebuilds":["engine","fx-plugins","studio-engine"]},"delay-face":{"kind":"ui","area":"sound","deps":["delay-params","ui-kit"],"what":"The delay's panel","rebuilds":["fx-plugins","reaper-extension","studio","studio-screens","studio-web"]},"meter":{"kind":"impl","area":"sound","deps":["processor","audio"],"what":"LUFS, true peak, correlation","rebuilds":["engine","studio-engine"]},"hits":{"kind":"library","area":"sound","deps":["audio"],"what":"Drum hit detection","rebuilds":[]},"pitch-detect":{"kind":"library","area":"sound","deps":["audio"],"what":"Pitch tracking","rebuilds":[]},"plugin-shell":{"kind":"library","area":"sound","deps":["processor","param","audio","midi"],"what":"Wraps any processor as a CLAP or VST3 plug-in","rebuilds":["fx-plugins","signal-plugin"]},"rig":{"kind":"contract","area":"instruments","deps":["param"],"what":"A rig: blocks, macros, scenes","rebuilds":["amp-sim","engine","keys","reaper-extension","rig-view","signal-plugin","studio","studio-engine","studio-screens","studio-web","synth"]},"sampler-library":{"kind":"contract","area":"instruments","deps":["midi"],"what":"A sample library describes itself: articulations, keyswitches, how to play each","rebuilds":["engine","sampler","sampler-core","signal-plugin","studio-engine"]},"sampler-core":{"kind":"library","area":"instruments","deps":["audio","dsp-core","sampler-library"],"what":"Voices, round robins, envelopes, time-machine stretching","rebuilds":["engine","sampler","signal-plugin","studio-engine"]},"sampler":{"kind":"impl","area":"instruments","deps":["sampler-library","sampler-core","processor","midi","audio"],"what":"The sampler as a processor","rebuilds":["engine","signal-plugin","studio-engine"]},"amp-sim":{"kind":"impl","area":"instruments","deps":["rig","processor","audio","dsp-core"],"what":"Amps, cabinets, neural models","rebuilds":["engine","signal-plugin","studio-engine"]},"synth":{"kind":"impl","area":"instruments","deps":["rig","processor","midi","audio","dsp-core"],"what":"Synths","rebuilds":["engine","signal-plugin","studio-engine"]},"keys":{"kind":"impl","area":"instruments","deps":["rig","processor","midi","audio","dsp-core"],"what":"Electric pianos and organs","rebuilds":["engine","signal-plugin","studio-engine"]},"rig-view":{"kind":"ui","area":"instruments","deps":["rig","param","ui-kit"],"what":"The rig screen","rebuilds":["reaper-extension","signal-plugin","studio","studio-screens","studio-web"]},"chart":{"kind":"contract","area":"music","deps":["time"],"what":"A chart: sections, chords, melody, lyrics","rebuilds":["chart-item","chart-item-doc","chart-lane","chart-view","engine","engraver","guide-player","keyflow-lang","musx","reaper-extension","studio","studio-engine","studio-screens","studio-web"]},"keyflow-lang":{"kind":"library","area":"music","deps":["chart"],"what":"The .kf language: parse and print","rebuilds":[]},"engraver":{"kind":"library","area":"music","deps":["chart"],"what":"Charts to pages","rebuilds":["chart-view","reaper-extension","studio","studio-screens","studio-web"]},"musx":{"kind":"library","area":"music","deps":["chart"],"what":"Finale files in","rebuilds":[]},"chart-view":{"kind":"ui","area":"music","deps":["chart","engraver","ui-kit"],"what":"A chart on screen","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"fixture":{"kind":"contract","area":"lighting","deps":[],"what":"A fixture and its channels","rebuilds":["beams","cue-item","cue-item-doc","cue-lane","cue-player","daslight-import","engine","light-effects","lighting-view","reaper-extension","show","show-player","stage-viz","studio","studio-engine","studio-screens","studio-web"]},"show":{"kind":"contract","area":"lighting","deps":["fixture","time"],"what":"Cues, cue lists, scenes","rebuilds":["cue-item","cue-item-doc","cue-lane","cue-player","daslight-import","engine","lighting-view","reaper-extension","show-player","stage-viz","studio","studio-engine","studio-screens","studio-web"]},"colour":{"kind":"library","area":"lighting","deps":[],"what":"Colour spaces and mixing","rebuilds":["engine","light-effects","show-player","studio-engine"]},"beams":{"kind":"library","area":"lighting","deps":["fixture"],"what":"Beam geometry","rebuilds":["reaper-extension","stage-viz","studio","studio-screens","studio-web"]},"light-effects":{"kind":"library","area":"lighting","deps":["colour","fixture"],"what":"Chases, waves, colour effects","rebuilds":["engine","show-player","studio-engine"]},"show-player":{"kind":"impl","area":"lighting","deps":["show","fixture","dmx","processor","light-effects","colour"],"what":"Plays a show: cues to DMX frames, on its own clock","rebuilds":["engine","studio-engine"]},"dmx-artnet":{"kind":"impl","area":"lighting","deps":["dmx"],"what":"DMX out over Art-Net and sACN","rebuilds":["engine","studio-engine"]},"dmx-usb":{"kind":"impl","area":"lighting","deps":["dmx"],"what":"DMX out over USB interfaces","rebuilds":["engine","studio-engine"]},"daslight-import":{"kind":"library","area":"lighting","deps":["show","fixture"],"what":"Daslight shows in","rebuilds":[]},"lighting-view":{"kind":"ui","area":"lighting","deps":["show","fixture","ui-kit"],"what":"Cue lists and the programmer","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"stage-viz":{"kind":"ui","area":"lighting","deps":["fixture","show","beams"],"what":"The 3D stage","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"rpp":{"kind":"library","area":"files","deps":[],"what":"REAPER project files: read and write","rebuilds":["engine","project-import","studio-engine"]},"dawproject":{"kind":"library","area":"files","deps":[],"what":"DAWproject files: read and write","rebuilds":["engine","project-import","studio-engine"]},"project-import":{"kind":"impl","area":"files","deps":["rpp","dawproject","track","item","take","audio-item","midi-item","fx-chain","tempo-map","marker","routing","mix"],"what":"Turns a foreign project into actions on ours","rebuilds":["engine","studio-engine"]},"reaper-bridge":{"kind":"impl","area":"files","deps":["track","item","take","transport","tempo-map","marker","fx-chain","mix","routing"],"what":"The same contracts, implemented by a running REAPER","rebuilds":["reaper-extension","reaper-host"]},"studio-engine":{"kind":"assembly","area":"apps","deps":["graph-engine","transport-engine","mixer-engine","fx-host","automation-engine","recorder","clap-host","audio-device","midi-device","media-store","peak-cache","project-doc","audio-item-doc","midi-item-doc","chart-item-doc","cue-item-doc","video-item-doc","audio-item-player","midi-item-player","guide-player","cue-player","video-player","stretch-pv","stretch-hq","reverb","eq","comp","delay","meter","sampler","amp-sim","synth","keys","show-player","dmx-artnet","dmx-usb","project-import","session","telemetry"],"what":"Builds the engine: every implementation, every item kind, every processor, wired once","rebuilds":["engine"]},"studio-screens":{"kind":"assembly","area":"apps","deps":["timeline-view","mixer-view","fx-view","midi-editor","transport-bar","chart-view","lighting-view","stage-viz","rig-view","audio-lane","midi-lane","chart-lane","cue-lane","video-lane","reverb-face","eq-face","comp-face","delay-face","session"],"what":"Builds the screens: every view, every lane, every panel, registered once","rebuilds":["reaper-extension","studio","studio-web"]},"fx-plugins":{"kind":"assembly","area":"apps","deps":["reverb","reverb-face","eq","eq-face","comp","comp-face","delay","delay-face","plugin-shell"],"what":"Our effects as CLAP and VST3 bundles","rebuilds":[]},"signal-plugin":{"kind":"assembly","area":"apps","deps":["sampler","amp-sim","synth","keys","rig-view","plugin-shell"],"what":"The instruments as a plug-in","rebuilds":[]},"ui-kit":{"kind":"ui","area":"screens","deps":[],"what":"Widgets and the theme. No domain in it","rebuilds":["audio-lane","chart-lane","chart-view","comp-face","cue-lane","delay-face","eq-face","fx-plugins","fx-view","lane","lighting-view","midi-editor","midi-lane","mixer-view","reaper-extension","reverb-face","rig-view","signal-plugin","studio","studio-screens","studio-web","timeline-view","transport-bar","video-lane"]},"timeline-view":{"kind":"ui","area":"screens","deps":["track","item","take","marker","tempo-map","transport","time","lane","presence","ui-kit"],"what":"The arrangement: tracks, lanes, playhead, selections","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"mixer-view":{"kind":"ui","area":"screens","deps":["mix","routing","fx-chain","param","track","ui-kit"],"what":"Channel strips","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"fx-view":{"kind":"ui","area":"screens","deps":["fx-chain","param","ui-kit"],"what":"A chain, and a generic panel for any processor's parameters","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"midi-editor":{"kind":"ui","area":"screens","deps":["midi-item","midi","ui-kit"],"what":"Piano roll and controller lanes","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"transport-bar":{"kind":"ui","area":"screens","deps":["transport","tempo-map","ui-kit"],"what":"Play, stop, position, tempo","rebuilds":["reaper-extension","studio","studio-screens","studio-web"]},"studio":{"kind":"app","area":"apps","deps":["studio-screens","gossip-link","telemetry"],"what":"The desktop app","rebuilds":[]},"studio-web":{"kind":"app","area":"apps","deps":["studio-screens","ws-link"],"what":"The same screens in a browser","rebuilds":[]},"engine":{"kind":"app","area":"apps","deps":["studio-engine","gossip-link","ws-link","telemetry"],"what":"The engine process: audio, MIDI, DMX and video out","rebuilds":[]},"studio-mcp":{"kind":"app","area":"apps","deps":["telemetry"],"what":"Every action, for an agent","rebuilds":[]},"reaper-host":{"kind":"assembly","area":"apps","deps":["reaper-bridge","session"],"what":"The engine's contracts, served by a running REAPER","rebuilds":["reaper-extension"]},"reaper-extension":{"kind":"app","area":"apps","deps":["reaper-host","studio-screens"],"what":"Studio's screens inside REAPER","rebuilds":[]}}};
+const { order, crates } = DATA;
+
+// Top of the picture depends on the bottom of it.
+const LAYERS = [
+  ["app", "Apps", "what you run"],
+  ["assembly", "Assemblies", "name the implementations"],
+  ["ui", "Screens", "depend on contracts only"],
+  ["impl", "Implementations", "used by assemblies only"],
+  ["library", "Libraries", "pure code"],
+  ["contract", "Contracts", "values, rules, traits"],
+];
+const RULES = {
+  contract: "contracts",
+  library: "contracts, libraries",
+  impl: "contracts, libraries",
+  ui: "contracts, libraries, other screens",
+  assembly: "contracts, libraries, implementations, screens",
+  app: "assemblies, screens, libraries, contracts",
+};
+// Measured from the manifests of FastTrackStudios/studio at 6985ad98f (266 crates).
+const CHANGES = [
+  { label: "Edit the reverb algorithm", pick: "reverb", today: 54, where: "fts-model-reverb (486 lines). The dsp crate that holds the reverbs: 95" },
+  { label: "Change how item play rate works", pick: "audio-item-player", today: 90, where: "daw-standalone, which holds items, takes and the audio engine. stretch-pv: 91" },
+  { label: "Add lighting cues as a kind of item", pick: "cue-item", today: 109, where: "daw-proto has to learn the new kind, and daw-standalone (90) has to play it" },
+  { label: "Change what a track is", pick: "track", today: 109, where: "daw-proto, the one contract crate for all 45 ideas" },
+  { label: "Edit the sampler", pick: "sampler", today: 48, where: "sampler (77,520 lines)" },
+  { label: "Edit shared DSP maths", pick: "dsp-core", today: 109, where: "dsp-core" },
+  { label: "Edit a DMX output", pick: "dmx-artnet", today: 4, where: "ignition-dmx" },
+];
+
+const users = {};
+for (const name of order) for (const dep of crates[name].deps) (users[dep] ||= []).push(name);
+
+const el = (tag, attrs = {}, text) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+// ── the graph ──
+const graph = document.getElementById("graph");
+const nodes = {};
+for (const [kind, title, hint] of LAYERS) {
+  const names = order.filter(n => crates[n].kind === kind);
+  const layer = el("div", { class: "layer" });
+  const name = el("div", { class: "name" }, `${title} · ${names.length}`);
+  name.append(el("small", {}, hint));
+  const row = el("div", { class: "nodes" });
+  let area = null;
+  for (const n of names) {
+    if (crates[n].area !== area) {
+      area = crates[n].area;
+      row.append(el("span", { class: "area" }, area));
+    }
+    const node = el("button", { class: "node", type: "button", title: crates[n].what }, n);
+    node.addEventListener("click", () => pick(n));
+    nodes[n] = node;
+    row.append(node);
+  }
+  layer.append(name, row);
+  graph.append(layer);
+}
+document.getElementById("total").textContent = `${order.length} crates`;
+
+// ── picking ──
+let picked = null, change = null;
+const edges = document.getElementById("edges");
+
+function drawEdges() {
+  edges.replaceChildren();
+  if (!picked) return;
+  const frame = graph.getBoundingClientRect();
+  const centre = n => {
+    const r = nodes[n].getBoundingClientRect();
+    return { x: r.left - frame.left + r.width / 2, top: r.top - frame.top, bottom: r.bottom - frame.top };
+  };
+  const line = (from, to, cls) => {
+    const a = centre(from), b = centre(to);
+    const [y1, y2] = a.top > b.top ? [a.top, b.bottom] : [a.bottom, b.top];
+    const mid = (y1 + y2) / 2;
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", `M${a.x},${y1} C${a.x},${mid} ${b.x},${mid} ${b.x},${y2}`);
+    path.setAttribute("class", cls);
+    edges.append(path);
+  };
+  for (const user of users[picked] || []) line(picked, user, "up");
+  for (const dep of crates[picked].deps) line(picked, dep, "down");
+}
+
+function pick(name, fromChange) {
+  picked = picked === name && !fromChange ? null : name;
+  if (!fromChange) change = null;
+  graph.classList.toggle("picked", !!picked);
+  const rebuilds = new Set(picked ? crates[picked].rebuilds : []);
+  const needs = new Set(picked ? crates[picked].deps : []);
+  for (const [n, node] of Object.entries(nodes)) {
+    node.classList.toggle("self", n === picked);
+    node.classList.toggle("rebuilds", rebuilds.has(n));
+    node.classList.toggle("needs", needs.has(n));
+  }
+  for (const chip of document.querySelectorAll(".chip")) chip.setAttribute("aria-pressed", String(change && chip.dataset.pick === change.pick && chip.textContent === change.label));
+  drawEdges();
+  showDetail();
+  showVerdict();
+}
+
+function showDetail() {
+  const detail = document.getElementById("detail");
+  detail.replaceChildren();
+  if (!picked) {
+    detail.append(el("div", { class: "what" }, "Nothing picked. Click a crate to see what it is, what it needs and what it recompiles."));
+    return;
+  }
+  const c = crates[picked];
+  const head = el("div");
+  head.append(el("span", { class: "title" }, picked), el("span", { class: "kind" }, c.kind + " · " + c.area));
+  detail.append(head, el("div", { class: "what" }, c.what));
+  const list = (label, names) => {
+    const row = el("div", { class: "list" });
+    row.append(el("b", {}, `${label} ${names.length}`), document.createTextNode(names.length ? ": " + names.join(", ") : ""));
+    return row;
+  };
+  detail.append(list("Editing it recompiles", c.rebuilds), list("Depends on", c.deps));
+}
+
+function showVerdict() {
+  const verdict = document.getElementById("verdict");
+  verdict.replaceChildren();
+  if (!change) return;
+  const box = (cls, label, count, which) => {
+    const b = el("div", { class: "box " + cls });
+    b.append(el("div", { class: "label" }, label), el("div", { class: "count" }, String(count)), el("div", { class: "which" }, which));
+    return b;
+  };
+  const c = crates[change.pick];
+  verdict.append(
+    box("today", "Today: other crates that recompile", change.today, change.where),
+    box("plan", "Proposed: other crates that recompile", c.rebuilds.length, `${change.pick}: ${c.rebuilds.join(", ")}`),
+  );
+}
+
+const chips = document.getElementById("chips");
+for (const c of CHANGES) {
+  const chip = el("button", { class: "chip", type: "button", "aria-pressed": "false", "data-pick": c.pick }, c.label);
+  chip.addEventListener("click", () => { change = c; pick(c.pick, true); });
+  chips.append(chip);
+}
+
+// ── tables ──
+const kinds = document.getElementById("kinds");
+kinds.append(el("tr"));
+for (const h of ["Kind", "Crates", "Fewest", "Typical", "Most", "The widest one"]) kinds.rows[0].append(el("th", {}, h));
+for (const [kind, title] of [...LAYERS].reverse()) {
+  const names = order.filter(n => crates[n].kind === kind).sort((a, b) => crates[a].rebuilds.length - crates[b].rebuilds.length);
+  const counts = names.map(n => crates[n].rebuilds.length);
+  const row = el("tr");
+  row.append(el("td", {}, title), el("td", { class: "n" }, String(names.length)), el("td", { class: "n" }, String(counts[0])), el("td", { class: "n" }, String(counts[counts.length >> 1])), el("td", { class: "n" }, String(counts[counts.length - 1])), el("td", {}, names[names.length - 1]));
+  kinds.append(row);
+}
+const rules = document.getElementById("rules");
+rules.append(el("tr"));
+for (const h of ["A crate of this kind", "may depend on"]) rules.rows[0].append(el("th", {}, h));
+for (const [kind, title] of [...LAYERS].reverse()) {
+  const row = el("tr");
+  row.append(el("td", {}, title), el("td", {}, RULES[kind]));
+  rules.append(row);
+}
+
+addEventListener("resize", drawEdges);
+change = CHANGES[0];
+pick(CHANGES[0].pick, true);
+</script>
+</body>
+</html>

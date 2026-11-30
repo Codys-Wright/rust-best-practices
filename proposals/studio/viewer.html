@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio crate graph</title>
+<!--STANDALONE-->
+<style>
+  .sg { font-family: var(--font-sans); color: var(--foreground); font-size: 14px; line-height: 1.45; }
+  .sg h2 { font-size: 15px; font-weight: 600; margin: 22px 0 8px; }
+  .sg p { margin: 0 0 10px; color: var(--muted-foreground); }
+  .sg code { font-family: var(--font-mono); font-size: 12px; }
+
+  .sg .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sg .chip { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--foreground); cursor: pointer; }
+  .sg .chip:hover { border-color: var(--ring); }
+  .sg .chip:focus-visible, .sg .node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .sg .chip[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+
+  .sg .verdict { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .sg .box { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+  .sg .box .label { font-size: 12px; color: var(--muted-foreground); }
+  .sg .box .count { font-size: 30px; font-weight: 650; line-height: 1.1; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+  .sg .box.today .count { color: var(--destructive); }
+  .sg .box.plan .count { color: var(--success); }
+  .sg .box .which { font-size: 12.5px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  @media (max-width: 520px) { .sg .verdict { grid-template-columns: 1fr; } }
+
+  .sg .graph { position: relative; margin-top: 6px; }
+  .sg .layer { display: grid; grid-template-columns: 124px 1fr; gap: 8px; padding: 9px 0; border-top: 1px solid var(--border); }
+  .sg .layer:first-of-type { border-top: 0; }
+  .sg .layer .name { font-size: 12.5px; font-weight: 600; }
+  .sg .layer .name small { display: block; font-weight: 400; color: var(--muted-foreground); font-size: 11.5px; }
+  .sg .nodes { display: flex; flex-wrap: wrap; gap: 5px 5px; align-items: center; min-width: 0; }
+  .sg .area { font-size: 10.5px; color: var(--muted-foreground); margin: 0 1px 0 6px; }
+  .sg .area:first-child { margin-left: 0; }
+  .sg .node { font-family: var(--font-mono); font-size: 11px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); cursor: pointer; position: relative; z-index: 1; white-space: nowrap; }
+  .sg .node:hover { border-color: var(--ring); }
+  .sg .graph.picked .node { opacity: .42; }
+  .sg .graph.picked .node.self { opacity: 1; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .sg .graph.picked .node.rebuilds { opacity: 1; background: var(--warning-surface, var(--secondary)); border-color: var(--warning); }
+  .sg .graph.picked .node.needs { opacity: 1; border-color: var(--info); border-style: dashed; }
+  .sg svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; overflow: visible; }
+  .sg svg.edges path { fill: none; stroke-width: 1.2; }
+  .sg svg.edges path.up { stroke: var(--warning); opacity: .75; }
+  .sg svg.edges path.down { stroke: var(--info); opacity: .6; stroke-dasharray: 3 3; }
+  @media (max-width: 520px) { .sg .layer { grid-template-columns: 1fr; } }
+
+  .sg .key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted-foreground); margin: 8px 0 2px; }
+  .sg .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .sg .swatch { width: 14px; height: 12px; border-radius: 3px; border: 1px solid var(--border); display: inline-block; }
+  .sg .swatch.self { background: var(--primary); border-color: var(--primary); }
+  .sg .swatch.rebuilds { background: var(--warning-surface, var(--secondary)); border-color: var(--warning); }
+  .sg .swatch.needs { border-color: var(--info); border-style: dashed; }
+
+  .sg .detail { margin-top: 10px; }
+  .sg .detail .title { font-family: var(--font-mono); font-size: 14px; font-weight: 600; }
+  .sg .detail .kind { font-size: 12px; color: var(--muted-foreground); margin-left: 8px; }
+  .sg .detail .what { margin: 4px 0 8px; color: var(--foreground); }
+  .sg .detail .list { font-size: 12.5px; color: var(--muted-foreground); overflow-wrap: anywhere; margin-top: 4px; }
+  .sg .detail .list b { color: var(--foreground); font-weight: 600; }
+
+  .sg table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .sg th, .sg td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .sg th { font-weight: 600; font-size: 12px; color: var(--muted-foreground); }
+  .sg td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sg .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="sg" id="sg">
+  <p>Pick a change, or click any crate. Amber is everything that recompiles; dashed blue is what the crate needs.</p>
+  <div class="chips" id="chips" role="group" aria-label="Changes to try"></div>
+  <div class="verdict" id="verdict" aria-live="polite"></div>
+
+  <h2>The proposed graph, <span id="total"></span></h2>
+  <div class="key">
+    <span><i class="swatch self"></i>the crate you edit</span>
+    <span><i class="swatch rebuilds"></i>recompiles</span>
+    <span><i class="swatch needs"></i>what it depends on</span>
+  </div>
+  <div class="graph" id="graph"><svg class="edges" id="edges" aria-hidden="true"></svg></div>
+  <div class="box detail" id="detail"></div>
+
+  <h2>What an edit recompiles, by kind of crate</h2>
+  <div class="scroll"><table id="kinds"></table></div>
+
+  <h2>The one rule: what each kind may depend on</h2>
+  <div class="scroll"><table id="rules"></table></div>
+</div>
+<script>
+const DATA = /*DATA*/null;
+const { order, crates } = DATA;
+
+// Top of the picture depends on the bottom of it.
+const LAYERS = [
+  ["app", "Apps", "what you run"],
+  ["assembly", "Assemblies", "name the implementations"],
+  ["ui", "Screens", "depend on contracts only"],
+  ["impl", "Implementations", "used by assemblies only"],
+  ["library", "Libraries", "pure code"],
+  ["contract", "Contracts", "values, rules, traits"],
+];
+const RULES = {
+  contract: "contracts",
+  library: "contracts, libraries",
+  impl: "contracts, libraries",
+  ui: "contracts, libraries, other screens",
+  assembly: "contracts, libraries, implementations, screens",
+  app: "assemblies, screens, libraries, contracts",
+};
+// Measured from the manifests of FastTrackStudios/studio at 6985ad98f (266 crates).
+const CHANGES = [
+  { label: "Edit the reverb algorithm", pick: "reverb", today: 54, where: "fts-model-reverb (486 lines). The dsp crate that holds the reverbs: 95" },
+  { label: "Change how item play rate works", pick: "audio-item-player", today: 90, where: "daw-standalone, which holds items, takes and the audio engine. stretch-pv: 91" },
+  { label: "Add lighting cues as a kind of item", pick: "cue-item", today: 109, where: "daw-proto has to learn the new kind, and daw-standalone (90) has to play it" },
+  { label: "Change what a track is", pick: "track", today: 109, where: "daw-proto, the one contract crate for all 45 ideas" },
+  { label: "Edit the sampler", pick: "sampler", today: 48, where: "sampler (77,520 lines)" },
+  { label: "Edit shared DSP maths", pick: "dsp-core", today: 109, where: "dsp-core" },
+  { label: "Edit a DMX output", pick: "dmx-artnet", today: 4, where: "ignition-dmx" },
+];
+
+const users = {};
+for (const name of order) for (const dep of crates[name].deps) (users[dep] ||= []).push(name);
+
+const el = (tag, attrs = {}, text) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+// ── the graph ──
+const graph = document.getElementById("graph");
+const nodes = {};
+for (const [kind, title, hint] of LAYERS) {
+  const names = order.filter(n => crates[n].kind === kind);
+  const layer = el("div", { class: "layer" });
+  const name = el("div", { class: "name" }, `${title} · ${names.length}`);
+  name.append(el("small", {}, hint));
+  const row = el("div", { class: "nodes" });
+  let area = null;
+  for (const n of names) {
+    if (crates[n].area !== area) {
+      area = crates[n].area;
+      row.append(el("span", { class: "area" }, area));
+    }
+    const node = el("button", { class: "node", type: "button", title: crates[n].what }, n);
+    node.addEventListener("click", () => pick(n));
+    nodes[n] = node;
+    row.append(node);
+  }
+  layer.append(name, row);
+  graph.append(layer);
+}
+document.getElementById("total").textContent = `${order.length} crates`;
+
+// ── picking ──
+let picked = null, change = null;
+const edges = document.getElementById("edges");
+
+function drawEdges() {
+  edges.replaceChildren();
+  if (!picked) return;
+  const frame = graph.getBoundingClientRect();
+  const centre = n => {
+    const r = nodes[n].getBoundingClientRect();
+    return { x: r.left - frame.left + r.width / 2, top: r.top - frame.top, bottom: r.bottom - frame.top };
+  };
+  const line = (from, to, cls) => {
+    const a = centre(from), b = centre(to);
+    const [y1, y2] = a.top > b.top ? [a.top, b.bottom] : [a.bottom, b.top];
+    const mid = (y1 + y2) / 2;
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", `M${a.x},${y1} C${a.x},${mid} ${b.x},${mid} ${b.x},${y2}`);
+    path.setAttribute("class", cls);
+    edges.append(path);
+  };
+  for (const user of users[picked] || []) line(picked, user, "up");
+  for (const dep of crates[picked].deps) line(picked, dep, "down");
+}
+
+function pick(name, fromChange) {
+  picked = picked === name && !fromChange ? null : name;
+  if (!fromChange) change = null;
+  graph.classList.toggle("picked", !!picked);
+  const rebuilds = new Set(picked ? crates[picked].rebuilds : []);
+  const needs = new Set(picked ? crates[picked].deps : []);
+  for (const [n, node] of Object.entries(nodes)) {
+    node.classList.toggle("self", n === picked);
+    node.classList.toggle("rebuilds", rebuilds.has(n));
+    node.classList.toggle("needs", needs.has(n));
+  }
+  for (const chip of document.querySelectorAll(".chip")) chip.setAttribute("aria-pressed", String(change && chip.dataset.pick === change.pick && chip.textContent === change.label));
+  drawEdges();
+  showDetail();
+  showVerdict();
+}
+
+function showDetail() {
+  const detail = document.getElementById("detail");
+  detail.replaceChildren();
+  if (!picked) {
+    detail.append(el("div", { class: "what" }, "Nothing picked. Click a crate to see what it is, what it needs and what it recompiles."));
+    return;
+  }
+  const c = crates[picked];
+  const head = el("div");
+  head.append(el("span", { class: "title" }, picked), el("span", { class: "kind" }, c.kind + " · " + c.area));
+  detail.append(head, el("div", { class: "what" }, c.what));
+  const list = (label, names) => {
+    const row = el("div", { class: "list" });
+    row.append(el("b", {}, `${label} ${names.length}`), document.createTextNode(names.length ? ": " + names.join(", ") : ""));
+    return row;
+  };
+  detail.append(list("Editing it recompiles", c.rebuilds), list("Depends on", c.deps));
+}
+
+function showVerdict() {
+  const verdict = document.getElementById("verdict");
+  verdict.replaceChildren();
+  if (!change) return;
+  const box = (cls, label, count, which) => {
+    const b = el("div", { class: "box " + cls });
+    b.append(el("div", { class: "label" }, label), el("div", { class: "count" }, String(count)), el("div", { class: "which" }, which));
+    return b;
+  };
+  const c = crates[change.pick];
+  verdict.append(
+    box("today", "Today: other crates that recompile", change.today, change.where),
+    box("plan", "Proposed: other crates that recompile", c.rebuilds.length, `${change.pick}: ${c.rebuilds.join(", ")}`),
+  );
+}
+
+const chips = document.getElementById("chips");
+for (const c of CHANGES) {
+  const chip = el("button", { class: "chip", type: "button", "aria-pressed": "false", "data-pick": c.pick }, c.label);
+  chip.addEventListener("click", () => { change = c; pick(c.pick, true); });
+  chips.append(chip);
+}
+
+// ── tables ──
+const kinds = document.getElementById("kinds");
+kinds.append(el("tr"));
+for (const h of ["Kind", "Crates", "Fewest", "Typical", "Most", "The widest one"]) kinds.rows[0].append(el("th", {}, h));
+for (const [kind, title] of [...LAYERS].reverse()) {
+  const names = order.filter(n => crates[n].kind === kind).sort((a, b) => crates[a].rebuilds.length - crates[b].rebuilds.length);
+  const counts = names.map(n => crates[n].rebuilds.length);
+  const row = el("tr");
+  row.append(el("td", {}, title), el("td", { class: "n" }, String(names.length)), el("td", { class: "n" }, String(counts[0])), el("td", { class: "n" }, String(counts[counts.length >> 1])), el("td", { class: "n" }, String(counts[counts.length - 1])), el("td", {}, names[names.length - 1]));
+  kinds.append(row);
+}
+const rules = document.getElementById("rules");
+rules.append(el("tr"));
+for (const h of ["A crate of this kind", "may depend on"]) rules.rows[0].append(el("th", {}, h));
+for (const [kind, title] of [...LAYERS].reverse()) {
+  const row = el("tr");
+  row.append(el("td", {}, title), el("td", {}, RULES[kind]));
+  rules.append(row);
+}
+
+addEventListener("resize", drawEdges);
+change = CHANGES[0];
+pick(CHANGES[0].pick, true);
+</script>
+</body>
+</html>
