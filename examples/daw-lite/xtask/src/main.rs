@@ -4,7 +4,7 @@
 //!
 //! ```toml
 //! [package.metadata.style]
-//! kind = "contract"   # contract | impl | fake | library | assembly | app | tool
+//! kind = "contract"   # contract | impl | fake | library | assembly | ui | app | tool
 //! ```
 //!
 //! and the check enforces, from `cargo metadata`:
@@ -18,7 +18,8 @@
 //! - a fake is used from `[dev-dependencies]`, or by an assembly;
 //! - only an **app** depends on an assembly, and nothing depends on an app
 //!   or a tool;
-//! - a **library** depends on no impl, fake, assembly or app.
+//! - a **library** depends on no impl, fake, assembly or app;
+//! - a **ui** crate (shared screens) may use an assembly, and only apps use it.
 
 use std::{collections::BTreeMap, fs, path::Path, process::{Command, ExitCode}};
 
@@ -31,6 +32,7 @@ enum Kind {
     Fake,
     Library,
     Assembly,
+    Ui,
     App,
     Tool,
 }
@@ -43,6 +45,7 @@ impl Kind {
             "fake" => Kind::Fake,
             "library" => Kind::Library,
             "assembly" => Kind::Assembly,
+            "ui" => Kind::Ui,
             "app" => Kind::App,
             "tool" => Kind::Tool,
             _ => return None,
@@ -51,7 +54,7 @@ impl Kind {
 
     /// Kinds that only the top of the graph may depend on.
     fn is_wiring(self) -> bool {
-        matches!(self, Kind::Impl | Kind::Fake | Kind::Assembly | Kind::App | Kind::Tool)
+        matches!(self, Kind::Impl | Kind::Fake | Kind::Assembly | Kind::Ui | Kind::App | Kind::Tool)
     }
 }
 
@@ -99,8 +102,10 @@ fn check(crates: &[Crate], contract_allow: &[String]) -> Vec<String> {
                 (Kind::Assembly, Kind::Fake, false) => true,
                 // Only an assembly names implementations.
                 (Kind::Assembly, Kind::Impl, false) => true,
-                // Only an app uses an assembly.
-                (Kind::App, Kind::Assembly, _) => true,
+                // Only an app, or the screens it shows, uses an assembly.
+                (Kind::App | Kind::Ui, Kind::Assembly, _) => true,
+                // Only an app uses shared screens.
+                (Kind::App, Kind::Ui, _) => true,
                 // Nobody else reaches the wiring kinds.
                 (_, dep_kind, _) if dep_kind.is_wiring() => false,
                 _ => true,
