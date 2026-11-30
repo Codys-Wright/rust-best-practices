@@ -68,6 +68,8 @@
   .sg details.fold > summary { cursor: pointer; font-size: 13px; padding: 6px 0; color: var(--foreground); }
   .sg details.fold > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   .sg #folders td.nodes { display: flex; }
+  .sg #folders td.path { font-family: var(--font-mono); font-size: 12px; white-space: nowrap; }
+  .sg #folders .dim { color: var(--muted-foreground); }
 </style>
 </head>
 <body>
@@ -90,7 +92,7 @@
 
   <h2>Folders: one per feature</h2>
   <p>A feature's contract, engine and screen sit together. The kind of each crate is checked, not implied by where it is.</p>
-  <details class="fold">
+  <details class="fold" open>
     <summary>Show all <span id="folder-count"></span> folders</summary>
     <div class="scroll"><table id="folders"></table></div>
   </details>
@@ -123,7 +125,7 @@ const RULES = {
 const CHANGES = [
   { label: "Edit the reverb algorithm", pick: "reverb", today: 54, where: "fts-model-reverb (486 lines). The dsp crate that holds the reverbs: 95" },
   { label: "Change how item play rate works", pick: "audio-item-player", today: 90, where: "daw-standalone, which holds items, takes and the audio engine. stretch-pv: 91" },
-  { label: "Add lighting cues as a kind of item", pick: "cue-item", today: 109, where: "daw-proto has to learn the new kind, and daw-standalone (90) has to play it" },
+  { label: "Add lighting cues as a kind of item", pick: "lighting-cue-item", today: 109, where: "daw-proto has to learn the new kind, and daw-standalone (90) has to play it" },
   { label: "Change what a track is", pick: "track", today: 109, where: "daw-proto, the one contract crate for all 45 ideas" },
   { label: "Edit the sampler", pick: "sampler", today: 48, where: "sampler (77,520 lines)" },
   { label: "Edit shared DSP maths", pick: "dsp-core", today: 109, where: "dsp-core" },
@@ -263,8 +265,8 @@ for (const [kind, title] of [...LAYERS].reverse()) {
 }
 const folderTable = document.getElementById("folders");
 folderTable.append(el("tr"));
-for (const h of ["Folder", "Crates"]) folderTable.rows[0].append(el("th", {}, h));
-for (const [folder, names] of Object.entries(folders)) {
+for (const h of ["Folder", "What it is", "Crates"]) folderTable.rows[0].append(el("th", {}, h));
+for (const [folder, { crates: names, about }] of Object.entries(folders)) {
   const row = el("tr");
   const cell = el("td", { class: "nodes" });
   for (const n of names) {
@@ -272,7 +274,10 @@ for (const [folder, names] of Object.entries(folders)) {
     link.addEventListener("click", () => { pick(n, true); change = null; showVerdict(); graph.scrollIntoView({ behavior: "smooth", block: "start" }); });
     cell.append(link);
   }
-  row.append(el("td", {}, folder + "/"), cell);
+  const path = el("td", { class: "path" });
+  const slash = folder.lastIndexOf("/");
+  path.append(el("span", { class: "dim" }, slash < 0 ? "" : folder.slice(0, slash + 1)), el("b", {}, folder.slice(slash + 1) + "/"));
+  row.append(path, el("td", {}, about), cell);
   folderTable.append(row);
 }
 document.getElementById("folder-count").textContent = String(Object.keys(folders).length);

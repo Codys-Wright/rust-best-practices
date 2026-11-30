@@ -1,7 +1,7 @@
 # The proposed Studio crate graph. One crate per line:
 #   name | kind | area | depends on | what it is
 # Kinds: contract, library, impl, assembly, ui, app.
-# Lines starting with @ say which folder each crate lives in.
+# Lines starting with @ are folders:  @ folder | crates in it | what the feature is
 # `python3 build.py` checks every edge against the layout rules, prints what
 # each crate rebuilds, and writes graph.html. Edit this file to change the plan.
 
@@ -15,175 +15,186 @@ video | contract | foundation | time | Video frames
 param | contract | foundation | | A parameter: range, unit, text form, smoothing
 presence | contract | foundation | | What one person is doing right now
 
-# ── the project: one contract per idea, each with its values, actions, rule and errors ──
+# ── project: one contract per idea, each with its values, actions, rule and errors ──
 transport | contract | project | time | Play, stop, seek, loop: the model of where playback is
+transport-engine | impl | project | transport tempo-map processor | The transport as a Controller/Processor pair
+transport-bar | ui | project | transport tempo-map ui-kit | Play, stop, position, tempo
 tempo-map | contract | project | time | Tempo and time signature over time
 track | contract | project | | A track: id, name, order, folder. Knows nothing about what's on it
-item | contract | project | time track | Anything placed on a track: where, how long, play rate, fades, and which kind it is
-take | contract | project | item | Alternatives of one item, and comping
 routing | contract | project | track | Sends, buses and channel maps
+mixer | contract | project | track param | Volume, pan, mute, solo, groups
+mixer-engine | impl | project | mixer routing processor audio | Summing, sends, pan law
+mixer-view | ui | project | mixer routing fx-chain param track ui-kit | Channel strips
 fx-chain | contract | project | track param | The processors on a track: order, bypass, parameter values
+fx-host | impl | project | fx-chain param processor | Runs a track's chain: finds each processor by kind in a registry the assembly fills
+fx-view | ui | project | fx-chain param ui-kit | A chain, and a generic panel for any processor's parameters
 automation | contract | project | time param | A parameter's value over time
+automation-engine | impl | project | automation param processor | Parameter curves, sample-exact
 marker | contract | project | time | Markers and regions
-mix | contract | project | track param | Volume, pan, mute, solo, groups
-media | contract | project | | A media file: id, content hash, metadata, and the service that finds it
 recording | contract | project | track time media | Arming, punching, what a recording pass produces
+recorder | impl | project | recording media audio processor | Captures input to media, off the audio thread
+media | contract | project | | A media file: id, content hash, metadata, and the service that finds it
+media-store | impl | project | media | Where media files live; fetches by content hash
+peak-cache | impl | project | media audio | Waveform overviews, built once per file
 project | contract | project | | A project's identity and settings; opening and saving
+project-document | impl | project | track item take routing fx-chain automation marker mixer tempo-map project document-kit | The project as a shared document; written by diffing, so it names no action
+document-kit | library | project | | Helpers over Loro: maps by id, write-by-diff, versions
+project-import | impl | project | rpp dawproject track item take audio-item midi-item fx-chain tempo-map marker routing mixer | Turns a REAPER or DAWproject file into actions on ours
+rpp | library | project | | REAPER project files: read and write
+dawproject | library | project | | DAWproject files: read and write
+timeline-view | ui | project | track item take marker tempo-map transport time item-lane presence ui-kit | The arrangement: tracks, lanes, playhead, selections
 
-# ── item kinds: a new thing to put on a track is a new set of these, and nothing above changes ──
+# ── items: the things you put on a track. A new kind is a new folder, and nothing above changes ──
+item | contract | items | time track | Anything placed on a track: where, how long, play rate, fades, and which kind it is
+take | contract | items | item | Alternatives of one item, and comping
+item-lane | ui | items | item time ui-kit | How a kind of item draws itself on the timeline: the one trait a lane implements
 audio-item | contract | items | item media | Audio on a track: its source, gain, pitch, stretch mode
-midi-item | contract | items | item midi | Notes and controller data on a track
-chart-item | contract | items | item chart | Chart data on a track: sections, chords, lyrics
-cue-item | contract | items | item show | Lighting cues on a track
-video-item | contract | items | item media | Video on a track
-audio-item-doc | impl | items | audio-item doc-kit | Audio items in the shared document
-midi-item-doc | impl | items | midi-item doc-kit | MIDI items in the shared document
-chart-item-doc | impl | items | chart-item chart doc-kit | Chart items in the shared document
-cue-item-doc | impl | items | cue-item show doc-kit | Cue items in the shared document
-video-item-doc | impl | items | video-item doc-kit | Video items in the shared document
+audio-item-document | impl | items | audio-item document-kit | Audio items in the shared document
 audio-item-player | impl | items | audio-item item media audio processor stretch resample | Plays audio items: reads the file, applies play rate through the stretch contract
+audio-item-lane | ui | items | audio-item item-lane ui-kit | Waveforms
+midi-item | contract | items | item midi | Notes and controller data on a track
+midi-item-document | impl | items | midi-item document-kit | MIDI items in the shared document
 midi-item-player | impl | items | midi-item item midi processor | Plays MIDI items, sample-exact
-guide-player | impl | items | chart-item chart audio processor | Click and spoken guide from chart items
-cue-player | impl | items | cue-item show dmx processor | Fires lighting cues from the timeline as DMX
-video-player | impl | items | video-item media video processor | Decodes and presents video items
-lane | ui | items | item time ui-kit | How an item kind draws itself on the timeline: the one trait a lane implements
-audio-lane | ui | items | audio-item lane ui-kit | Waveforms
-midi-lane | ui | items | midi-item lane ui-kit | Note previews
-chart-lane | ui | items | chart-item chart lane ui-kit | Sections and chords along the timeline
-cue-lane | ui | items | cue-item show lane ui-kit | Cue blocks along the timeline
-video-lane | ui | items | video-item lane ui-kit | Thumbnails
+midi-item-lane | ui | items | midi-item item-lane ui-kit | Note previews
+midi-editor | ui | items | midi-item midi ui-kit | Piano roll and controller lanes
+chord-chart-item | contract | items | item chord-chart | A chord chart laid along a track: its sections, chords and lyrics, in time
+chord-chart-item-document | impl | items | chord-chart-item chord-chart document-kit | Chord-chart items in the shared document
+guide-player | impl | items | chord-chart-item chord-chart audio processor | Click and spoken guide ("verse two, in four…") from a chord chart on a track
+chord-chart-item-lane | ui | items | chord-chart-item chord-chart item-lane ui-kit | Sections and chords along the timeline
+lighting-cue-item | contract | items | item light-show | A lighting cue placed on a track, to fire at that moment in the song
+lighting-cue-item-document | impl | items | lighting-cue-item light-show document-kit | Lighting-cue items in the shared document
+lighting-cue-player | impl | items | lighting-cue-item light-show dmx processor | Fires lighting cues from the timeline as DMX, on the frame they're written on
+lighting-cue-item-lane | ui | items | lighting-cue-item light-show item-lane ui-kit | Cue blocks along the timeline
+video-item | contract | items | item media | A video clip on a track: its source, in and out points
+video-item-document | impl | items | video-item document-kit | Video items in the shared document
+video-player | impl | items | video-item media video processor | Decodes and presents video items, in sync
+video-item-lane | ui | items | video-item item-lane ui-kit | Thumbnails
 
-# ── the engine: each implementation is used by the assembly and nothing else ──
+# ── engine: what runs the processors ──
 graph-engine | impl | engine | processor audio midi routing time | Runs processors in order: buffers, delay compensation, timing of every one
-transport-engine | impl | engine | transport tempo-map processor | The transport as a Controller/Processor pair
-mixer-engine | impl | engine | mix routing processor audio | Summing, sends, pan law, metering
-fx-host | impl | engine | fx-chain param processor | Runs a track's chain: finds each processor by kind in a registry the assembly fills
-automation-engine | impl | engine | automation param processor | Parameter curves, sample-exact
-recorder | impl | engine | recording media audio processor | Captures input to media, off the audio thread
-clap-host | impl | engine | processor param audio midi | Hosts other people's CLAP plug-ins as processors
+meter | impl | engine | processor audio | LUFS, true peak, correlation
 audio-device | impl | engine | audio | The sound card (CPAL, PipeWire, CoreAudio)
 midi-device | impl | engine | midi | MIDI ports
-media-store | impl | engine | media | Where media files live; fetches by content hash
-peak-cache | impl | engine | media audio | Waveform overviews, built once per file
-project-doc | impl | engine | track item take routing fx-chain automation marker mix tempo-map project doc-kit | The project as a shared document; written by diffing, so it names no action
-doc-kit | library | engine | | Helpers over Loro: maps by id, write-by-diff, versions
-session | library | engine | presence | What every participant holds: frames, presence, repair
-gossip-link | library | engine | | Carries frames peer to peer (iroh-gossip)
-ws-link | library | engine | | Carries frames to a browser (WebSocket)
-telemetry | library | engine | | Every metric's name, and the one setup function
+clap-host | impl | engine | processor param audio midi | Hosts other people's CLAP plug-ins as processors
+plugin-shell | library | engine | processor param audio midi | Wraps any of our processors as a CLAP or VST3 plug-in
 
-# ── sound: one crate per algorithm family, plus its parameters as a contract ──
-dsp-core | library | sound | audio | Filters, delay lines, oversampling, SIMD maths
-resample | library | sound | audio | Sample-rate conversion
-stretch | contract | sound | audio | Change length without pitch, or pitch without length: the trait
-stretch-pv | impl | sound | stretch dsp-core | Phase-vocoder stretching
-stretch-hq | impl | sound | stretch dsp-core | The slow, high-quality stretcher for offline renders
-reverb-params | contract | sound | param | Reverb: its parameters and presets
-reverb | impl | sound | reverb-params processor audio dsp-core | The reverb algorithms and their processor
-reverb-face | ui | sound | reverb-params ui-kit | The reverb's panel
-eq-params | contract | sound | param | EQ: bands, shapes, presets
-eq | impl | sound | eq-params processor audio dsp-core | The EQ and its processor
-eq-face | ui | sound | eq-params ui-kit | The EQ's panel
-comp-params | contract | sound | param | Compressor, limiter, gate: parameters
-comp | impl | sound | comp-params processor audio dsp-core | Dynamics processors
-comp-face | ui | sound | comp-params ui-kit | The dynamics panels
-delay-params | contract | sound | param | Delay: parameters
-delay | impl | sound | delay-params processor audio dsp-core | Delays and their processor
-delay-face | ui | sound | delay-params ui-kit | The delay's panel
-meter | impl | sound | processor audio | LUFS, true peak, correlation
-hits | library | sound | audio | Drum hit detection
-pitch-detect | library | sound | audio | Pitch tracking
-plugin-shell | library | sound | processor param audio midi | Wraps any processor as a CLAP or VST3 plug-in
+# ── dsp: one folder per effect. Its parameters are a contract; its sound isn't ──
+dsp-core | library | dsp | audio | Filters, delay lines, oversampling, SIMD maths
+resample | library | dsp | audio | Sample-rate conversion
+stretch | contract | dsp | audio | Change length without pitch, or pitch without length: the trait
+stretch-pv | impl | dsp | stretch dsp-core | Phase-vocoder stretching
+stretch-hq | impl | dsp | stretch dsp-core | The slow, high-quality stretcher for offline renders
+reverb-params | contract | dsp | param | Reverb: its parameters and presets
+reverb | impl | dsp | reverb-params processor audio dsp-core | The reverb algorithms and their processor
+reverb-face | ui | dsp | reverb-params ui-kit | The reverb's panel
+eq-params | contract | dsp | param | EQ: bands, shapes, presets
+eq | impl | dsp | eq-params processor audio dsp-core | The EQ and its processor
+eq-face | ui | dsp | eq-params ui-kit | The EQ's panel
+dynamics-params | contract | dsp | param | Compressor, limiter, gate: parameters
+dynamics | impl | dsp | dynamics-params processor audio dsp-core | Compressor, limiter and gate
+dynamics-face | ui | dsp | dynamics-params ui-kit | The dynamics panels
+delay-params | contract | dsp | param | Delay: parameters
+delay | impl | dsp | delay-params processor audio dsp-core | Delays and their processor
+delay-face | ui | dsp | delay-params ui-kit | The delay's panel
+hits | library | dsp | audio | Drum hit detection
+pitch-detect | library | dsp | audio | Pitch tracking
 
 # ── instruments (Signal) ──
 rig | contract | instruments | param | A rig: blocks, macros, scenes
+rig-view | ui | instruments | rig param ui-kit | The rig screen
 sampler-library | contract | instruments | midi | A sample library describes itself: articulations, keyswitches, how to play each
 sampler-core | library | instruments | audio dsp-core sampler-library | Voices, round robins, envelopes, time-machine stretching
 sampler | impl | instruments | sampler-library sampler-core processor midi audio | The sampler as a processor
 amp-sim | impl | instruments | rig processor audio dsp-core | Amps, cabinets, neural models
 synth | impl | instruments | rig processor midi audio dsp-core | Synths
 keys | impl | instruments | rig processor midi audio dsp-core | Electric pianos and organs
-rig-view | ui | instruments | rig param ui-kit | The rig screen
 
 # ── music (Keyflow) ──
-chart | contract | music | time | A chart: sections, chords, melody, lyrics
-keyflow-lang | library | music | chart | The .kf language: parse and print
-engraver | library | music | chart | Charts to pages
-musx | library | music | chart | Finale files in
-chart-view | ui | music | chart engraver ui-kit | A chart on screen
+chord-chart | contract | music | time | A chord chart: sections, chords, melody, lyrics
+chord-chart-view | ui | music | chord-chart engraver ui-kit | A chord chart on screen
+keyflow-lang | library | music | chord-chart | The .kf language: parse and print
+engraver | library | music | chord-chart | Chord charts to printed pages
+finale-import | library | music | chord-chart | Finale files in
 
 # ── lighting (Ignition) ──
-fixture | contract | lighting | | A fixture and its channels
-show | contract | lighting | fixture time | Cues, cue lists, scenes
-colour | library | lighting | | Colour spaces and mixing
-beams | library | lighting | fixture | Beam geometry
-light-effects | library | lighting | colour fixture | Chases, waves, colour effects
-show-player | impl | lighting | show fixture dmx processor light-effects colour | Plays a show: cues to DMX frames, on its own clock
+light-fixture | contract | lighting | | A light fixture and its channels
+light-beams | library | lighting | light-fixture | Beam geometry
+light-show | contract | lighting | light-fixture time | Cues, cue lists, scenes
+light-show-player | impl | lighting | light-show light-fixture dmx processor light-effects light-colour | Plays a show: cues to DMX frames
+lighting-programmer | ui | lighting | light-show light-fixture ui-kit | Cue lists and the programmer
+light-colour | library | lighting | | Colour spaces and mixing
+light-effects | library | lighting | light-colour light-fixture | Chases, waves, colour effects
 dmx-artnet | impl | lighting | dmx | DMX out over Art-Net and sACN
 dmx-usb | impl | lighting | dmx | DMX out over USB interfaces
-daslight-import | library | lighting | show fixture | Daslight shows in
-lighting-view | ui | lighting | show fixture ui-kit | Cue lists and the programmer
+daslight-import | library | lighting | light-show light-fixture | Daslight shows in
 
-# ── files ──
-rpp | library | files | | REAPER project files: read and write
-dawproject | library | files | | DAWproject files: read and write
-project-import | impl | files | rpp dawproject track item take audio-item midi-item fx-chain tempo-map marker routing mix | Turns a foreign project into actions on ours
+# ── session: working together ──
+session | library | session | presence | What every participant holds: frames, presence, repair
+gossip-link | library | session | | Carries frames peer to peer (iroh-gossip)
+ws-link | library | session | | Carries frames to a browser (WebSocket)
+telemetry | library | session | | Every metric's name, and the one setup function
 
-# ── assemblies: the only crates that name an implementation ──
-studio-engine | assembly | apps | graph-engine transport-engine mixer-engine fx-host automation-engine recorder clap-host audio-device midi-device media-store peak-cache project-doc audio-item-doc midi-item-doc chart-item-doc cue-item-doc video-item-doc audio-item-player midi-item-player guide-player cue-player video-player stretch-pv stretch-hq reverb eq comp delay meter sampler amp-sim synth keys show-player dmx-artnet dmx-usb project-import session telemetry | Builds the engine: every implementation, every item kind, every processor, wired once
-studio-screens | assembly | apps | timeline-view mixer-view fx-view midi-editor transport-bar chart-view lighting-view rig-view audio-lane midi-lane chart-lane cue-lane video-lane reverb-face eq-face comp-face delay-face session | Builds the screens: every view, every lane, every panel, registered once
-fx-plugins | assembly | apps | reverb reverb-face eq eq-face comp comp-face delay delay-face plugin-shell | Our effects as CLAP and VST3 bundles
+# ── ui ──
+ui-kit | ui | ui | | Widgets, drawn through Frame (its own repository), so a theme can restyle everything. No domain in it
+
+# ── apps, and the assemblies: the only crates that name an implementation ──
+studio-engine | assembly | apps | graph-engine transport-engine mixer-engine fx-host automation-engine recorder clap-host audio-device midi-device media-store peak-cache project-document audio-item-document midi-item-document chord-chart-item-document lighting-cue-item-document video-item-document audio-item-player midi-item-player guide-player lighting-cue-player video-player stretch-pv stretch-hq reverb eq dynamics delay meter sampler amp-sim synth keys light-show-player dmx-artnet dmx-usb project-import session telemetry | Builds the engine: every implementation, every kind of item, every processor, wired once
+studio-screens | assembly | apps | timeline-view mixer-view fx-view midi-editor transport-bar chord-chart-view lighting-programmer rig-view audio-item-lane midi-item-lane chord-chart-item-lane lighting-cue-item-lane video-item-lane reverb-face eq-face dynamics-face delay-face session | Builds the screens: every view, every lane, every panel, registered once
+fx-plugins | assembly | apps | reverb reverb-face eq eq-face dynamics dynamics-face delay delay-face plugin-shell | Our effects as CLAP and VST3 bundles
 signal-plugin | assembly | apps | sampler amp-sim synth keys rig-view plugin-shell | The instruments as a plug-in
-
-# ── screens: they depend on contracts, never on an implementation ──
-ui-kit | ui | screens | | Widgets, drawn through Frame (its own repository), so a theme can restyle everything. No domain in it
-timeline-view | ui | screens | track item take marker tempo-map transport time lane presence ui-kit | The arrangement: tracks, lanes, playhead, selections
-mixer-view | ui | screens | mix routing fx-chain param track ui-kit | Channel strips
-fx-view | ui | screens | fx-chain param ui-kit | A chain, and a generic panel for any processor's parameters
-midi-editor | ui | screens | midi-item midi ui-kit | Piano roll and controller lanes
-transport-bar | ui | screens | transport tempo-map ui-kit | Play, stop, position, tempo
-
-# ── apps ──
 studio | app | apps | studio-screens gossip-link telemetry | The desktop app
 studio-web | app | apps | studio-screens ws-link | The same screens in a browser
 engine | app | apps | studio-engine gossip-link ws-link telemetry | The engine process: audio, MIDI, DMX and video out
 studio-mcp | app | apps | telemetry | Every action, for an agent
-stage-viz | app | apps | dmx fixture show beams session ws-link | The 3D stage, as its own program: it receives DMX like any fixture would, and reads the patch from the session
+stage-viz | app | apps | dmx light-fixture light-show light-beams session ws-link | The 3D stage, as its own program: it receives DMX like any fixture would, and reads the patch from the session
 
-# ── folders: by feature. A feature's contract, engine and screen sit together ──
-@ foundation: time processor audio midi dmx video param presence
-@ features/transport: transport transport-engine transport-bar
-@ features/tempo-map: tempo-map
-@ features/tracks: track
-@ features/items: item take lane
-@ features/timeline: timeline-view
-@ features/routing: routing
-@ features/mix: mix mixer-engine mixer-view
-@ features/fx-chain: fx-chain fx-host fx-view
-@ features/plugin-hosting: clap-host plugin-shell
-@ features/automation: automation automation-engine
-@ features/markers: marker
-@ features/recording: recording recorder
-@ features/media: media media-store peak-cache
-@ features/project: project project-doc doc-kit
-@ features/project-import: project-import rpp dawproject
-@ features/audio-items: audio-item audio-item-doc audio-item-player audio-lane
-@ features/midi-items: midi-item midi-item-doc midi-item-player midi-lane midi-editor
-@ features/chart-items: chart-item chart-item-doc guide-player chart-lane
-@ features/cue-items: cue-item cue-item-doc cue-player cue-lane
-@ features/video-items: video-item video-item-doc video-player video-lane
-@ features/engine-graph: graph-engine audio-device midi-device meter
-@ features/dsp: dsp-core resample hits pitch-detect
-@ features/stretch: stretch stretch-pv stretch-hq
-@ features/reverb: reverb-params reverb reverb-face
-@ features/eq: eq-params eq eq-face
-@ features/comp: comp-params comp comp-face
-@ features/delay: delay-params delay delay-face
-@ features/sampler: sampler-library sampler-core sampler
-@ features/rigs: rig amp-sim synth keys rig-view
-@ features/charts: chart keyflow-lang engraver musx chart-view
-@ features/lighting: fixture show colour beams light-effects show-player daslight-import lighting-view
-@ features/dmx-out: dmx-artnet dmx-usb
-@ features/session: session gossip-link ws-link telemetry
-@ features/ui-kit: ui-kit
-@ apps: studio studio-web engine studio-mcp stage-viz studio-engine studio-screens fx-plugins signal-plugin
+# ── folders: features/<area>/<feature>. A feature's contract, engine and screen sit together ──
+@ foundation | time processor audio midi dmx video param presence | The eight contracts everything stands on. Hardly ever edited
+@ features/project/transport | transport transport-engine transport-bar | Play, stop, seek, loop
+@ features/project/tempo | tempo-map | Tempo and time signature over time
+@ features/project/tracks | track | Tracks: name, order, folders
+@ features/project/routing | routing | Sends and buses
+@ features/project/mixer | mixer mixer-engine mixer-view | Volume, pan, mute, solo, and the mixer screen
+@ features/project/fx-chain | fx-chain fx-host fx-view | The effects on a track, in order
+@ features/project/automation | automation automation-engine | Parameters that change over time
+@ features/project/markers | marker | Markers and regions
+@ features/project/recording | recording recorder | Recording a take
+@ features/project/media | media media-store peak-cache | Media files and their waveforms
+@ features/project/document | project project-document document-kit | The project as a shared document: saving, syncing, undo
+@ features/project/import | project-import rpp dawproject | Opening REAPER and DAWproject files
+@ features/project/timeline | timeline-view | The arrangement screen
+@ features/items/shared | item take item-lane | What every kind of item has: a place, a length, a play rate, takes, and a way to draw itself
+@ features/items/audio | audio-item audio-item-document audio-item-player audio-item-lane | Audio clips on a track
+@ features/items/midi | midi-item midi-item-document midi-item-player midi-item-lane midi-editor | MIDI clips on a track, and the piano roll
+@ features/items/chord-charts | chord-chart-item chord-chart-item-document guide-player chord-chart-item-lane | A chord chart laid along a track, and the click and spoken guide made from it
+@ features/items/lighting-cues | lighting-cue-item lighting-cue-item-document lighting-cue-player lighting-cue-item-lane | Lighting cues placed on a track, fired in time with the music
+@ features/items/video | video-item video-item-document video-player video-item-lane | Video clips on a track
+@ features/engine/graph | graph-engine meter | Runs every processor in order and times each one
+@ features/engine/devices | audio-device midi-device | Sound cards and MIDI ports
+@ features/engine/plugin-hosting | clap-host plugin-shell | Other people's plug-ins in our engine, and our processors as plug-ins
+@ features/dsp/shared | dsp-core resample | Maths every effect uses
+@ features/dsp/stretch | stretch stretch-pv stretch-hq | Time-stretching and pitch-shifting
+@ features/dsp/reverb | reverb-params reverb reverb-face | Reverb
+@ features/dsp/eq | eq-params eq eq-face | EQ
+@ features/dsp/dynamics | dynamics-params dynamics dynamics-face | Compressor, limiter, gate
+@ features/dsp/delay | delay-params delay delay-face | Delay
+@ features/dsp/analysis | hits pitch-detect | Finding drum hits and pitch in audio
+@ features/instruments/shared | rig rig-view | A rig: blocks, macros, scenes, and its screen
+@ features/instruments/sampler | sampler-library sampler-core sampler | The sampler, and libraries that describe themselves
+@ features/instruments/amp-sim | amp-sim | Amps, cabinets, neural models
+@ features/instruments/synth | synth | Synths
+@ features/instruments/keys | keys | Electric pianos and organs
+@ features/music/chord-charts | chord-chart chord-chart-view | Chord charts: sections, chords, melody, lyrics
+@ features/music/keyflow | keyflow-lang | The .kf language for writing charts
+@ features/music/engraving | engraver | Charts to printed pages
+@ features/music/finale-import | finale-import | Opening Finale files
+@ features/lighting/fixtures | light-fixture light-beams | Light fixtures, their channels and beams
+@ features/lighting/shows | light-show light-show-player lighting-programmer | Cues, cue lists, playing a show, and the programmer screen
+@ features/lighting/effects | light-colour light-effects | Colour, chases and waves
+@ features/lighting/dmx-out | dmx-artnet dmx-usb | Sending DMX to real lights
+@ features/lighting/daslight-import | daslight-import | Opening Daslight shows
+@ features/session/sync | session | One project, edited by several people at once
+@ features/session/carriers | gossip-link ws-link | How devices reach each other
+@ features/session/telemetry | telemetry | Logs, traces and metrics
+@ features/ui/kit | ui-kit | Widgets, themed by Frame
+@ apps | studio studio-web engine studio-mcp stage-viz studio-engine studio-screens fx-plugins signal-plugin | What you run, and the two assemblies that wire it

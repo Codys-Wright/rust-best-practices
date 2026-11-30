@@ -8,8 +8,8 @@ for line in (here / "graph.txt").read_text().splitlines():
     if not line or line.startswith("#"):
         continue
     if line.startswith("@"):
-        folder, names = line[1:].split(":")
-        folders[folder.strip()] = names.split()
+        folder, names, about = [part.strip() for part in line[1:].split("|")]
+        folders[folder] = {"crates": names.split(), "about": about}
         continue
     name, kind, area, deps, what = [part.strip() for part in line.split("|")]
     assert name not in crates, f"{name} is listed twice"
@@ -17,11 +17,14 @@ for line in (here / "graph.txt").read_text().splitlines():
     order.append(name)
 
 # Every crate lives in exactly one folder.
-placed = [name for names in folders.values() for name in names]
+placed = [name for folder in folders.values() for name in folder["crates"]]
 assert sorted(placed) == sorted(crates), f"folders and crates disagree: {sorted(set(placed) ^ set(crates))}"
-for folder, names in folders.items():
-    for name in names:
-        crates[name]["folder"] = folder
+for path, folder in folders.items():
+    for name in folder["crates"]:
+        crates[name]["folder"] = path
+        # A crate's area is the folder it's under, so the two can't disagree.
+        top = path.split("/")[1] if path.startswith("features/") else path
+        assert crates[name]["area"] == top, f"{name} says area {crates[name]['area']} but is in {path}"
 
 # Which kinds a kind may depend on. The whole plan rests on this table.
 ALLOWED = {
@@ -72,7 +75,7 @@ for kind in ["contract", "library", "impl", "ui", "assembly", "app"]:
     counts = sorted(by_kind[kind])
     print(f"{kind:<10} {len(counts):>6}  {counts[0]:>3} / {counts[len(counts) // 2]:>3} / {counts[-1]:>3}")
 print()
-for name in ["reverb", "stretch-pv", "audio-item-player", "cue-player", "dmx-artnet", "sampler", "project-doc", "cue-item", "track", "item", "processor", "dsp-core", "time", "ui-kit", "timeline-view", "fixture", "dmx", "studio-engine"]:
+for name in ["reverb", "stretch-pv", "audio-item-player", "lighting-cue-player", "dmx-artnet", "sampler", "project-document", "lighting-cue-item", "track", "item", "processor", "dsp-core", "time", "ui-kit", "timeline-view", "light-fixture", "dmx", "studio-engine"]:
     c = crates[name]
     print(f"edit {name:<18} ({c['kind']:<8}) rebuilds {len(c['rebuilds']):>3}: {', '.join(c['rebuilds'][:9])}{' …' if len(c['rebuilds']) > 9 else ''}")
 
