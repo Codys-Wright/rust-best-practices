@@ -31,13 +31,15 @@ let recovered: Result<String, ValidationError> = match request() {
 
 ## Topics
 
-The guide grows one topic at a time. The first sections follow the order of Effect's docs; Real-time and Actions are our own.
+The guide grows one topic at a time. The first sections follow the order of Effect's docs; the rest are our own.
 
 - [Getting Started](/getting-started/): the crate layout everything else assumes, and why builds depend on it.
 - [Error Management](/error-management/): what an error is, how to create, combine, recover from and show one.
 - [Requirements Management](/requirements-management/): services, what they need, and how they're built.
 - [Real-time](/real-time/): code with a deadline, and getting its state to a UI, OSC and MIDI without polling.
 - [Actions](/actions/): one list of everything the app can do, run the same way by the UI, the CLI and an agent.
+- [State](/state/): the kinds of state (Document, Presence, Room, Device and the rest), and how undo works.
+- [Collaboration](/collaboration/): local-first documents that sync live, and how devices reach each other.
 
 ## Every example is tested
 
