@@ -1,6 +1,6 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-11-30, 12:40 UTC (04:40 on thebattleship), with three of five inventories in.
+Kept current by the orchestrator. Last updated: 2026-11-30, 12:55 UTC (04:55 on thebattleship), with four of five inventories in and step 0 merged.
 
 ## Where things stand
 
@@ -24,7 +24,8 @@ The groundwork is in place and verified: architect is published on its `lean` br
 | 0. Workspace, layout check, generator, telemetry | **done, verified, merged into `rewrite` (`4a4a2c4`)** | I ran `just ci` in the worker's tree (fmt, clippy `-D warnings` all targets, 24 tests, `cargo xtask layout`): exit 0. The worker pasted both deliberate layout failures (a bad edge; an implementation over the three-crate bound). CI file is present but not relied on: the self-hosted pool refuses pushes to non-main branches while the repo is public |
 | Spike: the typed-port processor graph | in progress (1 worker, thebattleship) | not verified |
 | Conformance tests in daw-lite | in progress (1 worker, thebattleship) | not verified |
-| Parity inventory (`PARITY.md`) | 3 of 5 slices in (`parity/dsp.md`, `instruments.md`, `music-lighting.md`); screens has a draft, project not pushed yet | each slice's line total re-counted by me with `count.py` and equal: 227,856, 167,496, 152,949 |
+| Parity inventory (`PARITY.md`) | 4 of 5 slices in (`parity/dsp.md`, `instruments.md`, `music-lighting.md`, `screens.md`); the project and engine slice is not pushed yet | each slice's line total re-counted by me with `count.py` and equal: 227,856, 167,496, 152,949, 550,323 |
+| Port: music (keyflow, chord charts, engraver, `kf`) into `features/music/` | in progress (1 worker, thebattleship), moved as is | not verified |
 | Reference baseline: the deleted dsp golden tests restored and run against the old code | in progress (1 worker, airlock) | not verified |
 | 1 to 10 | not started | |
 
@@ -68,15 +69,27 @@ Full list: `proposals/studio/parity/music-lighting.md`.
 4. **The engraver's 940 tests protect less than the number suggests**: 5 image goldens and no layout snapshots. Goldens have to be made from the old engraver before it is ported, or parity is judgement.
 5. `dmx-usb` has no old code (it is new and should not gate the swap); Daslight support is mostly export, not import; the click and spoken guide exists three times and the one that plays has one test.
 
-### Across the three slices so far
+### What the screens, control, adapters and Frame inventory found (95 crates, 550,323 lines)
+
+Full list: `proposals/studio/parity/screens.md` (with every MCP tool, CLI command and key profile by name).
+
+1. **191,000 of these lines don't come along**: Frame 90,693, shell code 18,059, REAPER 81,993, dead 386. Of the rest, 96,440 are ports, 31,684 a vendored renderer fork, and 212,896 are views marked "rewrite", estimated at 60,000 to 70,000 new lines, plus or minus 30%.
+2. **Step 3 is blocked as planned: there is nothing to pin.** Frame's repository is archived and older than the copy in Studio's tree; Studio pins app-shell at an untagged commit; and "the shell" with setlists, songs and accounts doesn't exist as a repository (the window is app-shell's, setlists and songs are Drive's plus 26,000 lines in `apps/studio`, accounts are auth's). See "Blocked on you".
+3. **"REAPER is out" would take three needed things with it**: the only code that converts Ableton, Pro Tools, AAF and DAWproject files into a project; the 64 key-profile files (537 bindings); and the arrangement's action-id table. They move to `project/import` and `control/key-bindings` before the REAPER crates are dropped.
+4. **Import is bigger than the plan says**: Ableton, Pro Tools, Logic and AAF readers, about 17,000 lines with their fixtures.
+5. **Nothing pins the program-facing surface**: 39 MCP tools and about 580 action names, with no golden list. The rewrite needs a dump from the old app checked in before screens are rebuilt.
+6. The file-format test suites were also deleted on 2026-10-24, and the MIDI editor's 1,041 tests never came into the monorepo. iOS is a platform today and the plan has no iOS app. OSC doesn't exist today, so it is new, not parity.
+
+### Across the four slices so far
 
 | Slice | Old code lines | Estimated after | Of which simply not carried |
 |---|---|---|---|
 | dsp, plug-ins, faces | 227,856 | about 190,000 | small |
 | instruments | 167,496 | about 91,000 | 34,700 |
 | music, lighting | 152,949 | about 146,000 (ported nearly as is) | about 6,300 |
+| screens, control, adapters, frame | 550,323 | about 190,000 to 230,000 | about 191,000 (Frame, shell, REAPER) |
 
-So for 548,000 of the 1.36 million lines, the honest estimate is roughly 427,000: about 22% smaller, not "way less". The remaining two slices (the project and engine middle, and the screens) are where the plan expects wiring to disappear.
+So for 1.10 million of the 1.36 million lines, the estimate is roughly 620,000 to 660,000. About 230,000 of that drop is code that leaves (Frame, the shell, REAPER, dead code), not code made smaller. Since your message at 12:45 these are no longer targets.
 
 ## Recompile numbers
 
@@ -116,6 +129,9 @@ All reversible.
 8. Defaults from the brief are in force (track ids in `track`; sound split per family; processors static behind `dyn`; play rate on every item; the shell hands the engine a project).
 
 ## Blocked on you
+
+- **Frame and the shell can't be pinned by tag, because the tags don't exist.** Un-archiving Frame, re-publishing Studio's newer copy and tagging it, and tagging app-shell, are releases I'm not allowed to make. **Default tonight (reversible): Frame's crates are carried inside the rewrite as they are, in one folder, and app-shell is pinned at the same commit today's Studio pins (`46a0d04`).** That keeps step 3 possible. Splitting Frame back out later is moving one folder.
+- **Where the 26,000 lines of organisation, setlist and song screens in `apps/studio` go.** No shell repository holds them. Default tonight: they stay in the `studio` app, ported as they are.
 
 - **Which plug-in id wins.** The `fts-model-*` crates and the bundled shells both claim e.g. `com.fasttrackstudio.comp`. The rewrite will keep the ids of the bundled shells (what `bundler.toml` ships) unless you say otherwise.
 - **Rig songs and setlists**: rig data, or the shell's? Default tonight: undecided, nothing built on it.
