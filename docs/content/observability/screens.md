@@ -61,7 +61,8 @@ Three lines in the screen's root, and a loop:
 // examples/daw-lite/apps/ui/src/lib.rs
 let mut meter = use_hook(|| CopyValue::new(FrameMeter::new(platform.kind, now())));
 let mut perf = use_signal(|| None::<Perf>);
-meter.write().rendered(); // in the component body: once per render
+// In the component body, so once per render:
+meter.write().rendered();
 
 use_future(move || async move {
     loop {
@@ -88,7 +89,7 @@ It's its own component, so a new report re-renders that one line. It turns amber
 **The engine**, as a frame like any other. The engine turns it into metrics:
 
 ```rust,ignore
-// examples/daw-lite/apps/server/src/main.rs
+// examples/daw-lite/apps/server/src/hub.rs
 Some(Frame::Perf(perf)) => {
     tracing::debug!(
         platform = %perf.platform,

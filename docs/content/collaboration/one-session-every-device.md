@@ -131,9 +131,9 @@ pub struct Presence {
     pub cursor: Option<Cursor>,
     pub selected: Vec<ClipId>,
     /// While they drag their selection.
-    pub dragging: Option<Drag>,           // { tracks, beats }
-    pub marquee: Option<Marquee>,         // { from, to }
-    pub time_selection: Option<TimeSpan>, // { from_beats, to_beats }
+    pub dragging: Option<Drag>,
+    pub marquee: Option<Marquee>,
+    pub time_selection: Option<TimeSpan>,
 }
 
 /// Where someone's pointer is, which also says how it's drawn. A razor on
@@ -145,7 +145,11 @@ pub enum Cursor {
     Ruler { beats: f64, down: f64 },
 }
 
-pub struct Point { pub row: f64, pub beats: f64 }
+pub struct Point {
+    /// Rows down from the top of the first track. 1.5 is halfway down the second.
+    pub row: f64,
+    pub beats: f64,
+}
 ```
 
 Every position has named fields. An earlier version used tuples, and `(f64, f64)` meant rows-then-beats in one place and track-then-beats in another.
@@ -165,8 +169,8 @@ What a press, a drag or a release *means* is the part of a screen that's easiest
 
 ```rust,ignore
 // examples/daw-lite/apps/ui/src/gesture.rs
-pub fn step(gesture: &mut Option<Gesture>, me: &mut Presence, timeline: &Timeline, length_beats: f64,
-            input: Input, new_id: impl FnMut() -> ClipId) -> Outcome
+pub fn step(gesture: &mut Option<Gesture>, me: &mut Presence, timeline: &Timeline, length_beats: f64, input: Input, mut new_id: impl FnMut() -> ClipId) -> Outcome {
+// ...
 
 pub struct Outcome {
     /// Run these on the timeline, as one step.
@@ -216,7 +220,10 @@ After anything that touches the session, one function compares and updates:
 ```rust,ignore
 // examples/daw-lite/apps/ui/src/lib.rs
 let mut redraw = move || {
-    let (now_timeline, now_others) = { let session = session.read(); (session.timeline(), session.others()) };
+    let (now_timeline, now_others) = {
+        let session = session.read();
+        (session.timeline(), session.others())
+    };
     if clips.peek().as_slice() != now_timeline.clips() {
         clips.set(now_timeline.clips().to_vec());
         timeline.set(now_timeline);

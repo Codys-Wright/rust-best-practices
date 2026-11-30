@@ -113,11 +113,146 @@ The processor knows nothing about who controls it, and the controller can't reac
 | A larger value, where only the latest matters | the schedule of clips to play, a spectrum | a triple buffer: the reader always gets the latest whole value | `triple_buffer` |
 | Memory to free | an old sample, a replaced graph | sent back out, and dropped on another thread | `basedrop` |
 
-Use the crates directly. There's nothing to wrap.
+Picking the wrong row is the usual mistake, and the bugs it causes are quiet. daw-lite's transport first sent its state out through a queue. A queue can fill, so a state change could be lost, and nothing failed until someone looked at a stale screen.
+
+## Declare how each field crosses
+
+The gain pair above is forty lines, and most of them are wiring that looks the same in every pair. `#[architect::processor]` writes the wiring. You write a struct whose fields say which row of the table each one is:
+
+| A field marked | Crosses | From the table |
+|---|---|---|
+| `#[command]` | control to real-time, each one once, in order | something to do |
+| `#[value]` | control to real-time, only the newest | a larger value |
+| `#[state]` | real-time to control, only the newest, and subscribers are woken | a value coming out |
+| `#[measure]` | real-time to control, one number | a number that changes |
+| `#[control]` | nowhere: the controller's own, shared by its clones | |
+| (nothing) | nowhere: the processor's own | |
+
+The gain stage again, with a mute command and a state added:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action { Mute, Unmute }
+
+/// A gain stage.
+#[architect::processor(name = "gain")]
+pub struct Gain {
+    /// Mute and unmute. Private: callers go through `execute` below.
+    #[command(capacity = 16)]
+    actions: Action,
+    /// The level to aim for.
+    #[value]
+    pub level: f32,
+    /// Whether it's muted.
+    #[state]
+    pub muted: bool,
+    /// The loudest sample in the last block.
+    #[measure]
+    pub peak: f32,
+    /// How many actions were sent (the controller's own).
+    #[control]
+    #[init(0)]
+    sent: u64,
+    /// The level right now, gliding to the target (the processor's own).
+    #[init(1.0)]
+    current: f32,
+}
+
+// You write what a block does...
+impl GainProcessor {
+    pub fn process(&mut self, block: &mut [f32]) {
+        while let Some(action) = self.actions.pop() {
+            self.muted.set(action == Action::Mute); // subscribers are woken, if it changed
+        }
+        let target = if self.muted.get() { 0.0 } else { *self.level.read() };
+        let mut peak = 0.0_f32;
+        for sample in block {
+            self.current += (target - self.current) * 0.5;
+            *sample *= self.current;
+            peak = peak.max(sample.abs());
+        }
+        self.peak.set(peak);
+    }
+}
+
+// ...and anything the controller does beyond the generated methods.
+impl GainController {
+    pub fn execute(&self, action: Action) -> bool {
+        let mut sent = self.sent.lock(); // held across the send: one step
+        let queued = self.send_actions(action).is_ok();
+        *sent += u64::from(queued);
+        queued
+    }
+}
+
+# fn main() {
+// Starting values are the arguments, in declaration order: `level`, then `muted`.
+let (controller, mut processor) = Gain::pair(1.0, false);
+
+controller.set_level(0.5);            // any thread
+assert!(controller.execute(Action::Unmute));
+
+let mut block = [1.0_f32; 4];
+processor.process(&mut block);        // the real-time thread
+assert_eq!(block, [0.75, 0.625, 0.5625, 0.53125]); // gliding from 1.0 towards 0.5
+assert_eq!(controller.peak(), 0.75);
+assert!(!controller.muted());
+# }
+```
+
+From `struct Gain` you get `GainProcessor`, `GainController` (which is `Clone`), and `Gain::pair(..)`. What each field becomes:
+
+| A field marked | In the processor | Methods on the controller |
+|---|---|---|
+| `#[command] actions: T` | `self.actions.pop()` | `send_actions(T)`, which hands the command back if the queue is full |
+| `#[value] level: T` | `self.level.read()` | `set_level(T)`, and `set_level_with(\|buffer\| ..)` to refill a reused buffer |
+| `#[state] muted: T` | `self.muted.get()`, `self.muted.set(T)` | `muted()`, `subscribe_muted()` (a `watch` channel) |
+| `#[measure] peak: T` | `self.peak.set(T)` | `peak()` |
+| `#[control] sent: T` | absent | none: `self.sent.lock()` in your own methods |
+
+The rules that make it predictable:
+
+- **A generated method has the field's visibility.** `actions` is private above, so nothing outside the module can send a raw command: `execute` is the only way in. `level` is `pub`, so `set_level` is.
+- **Starting values are `pair`'s arguments, in declaration order**, for every field that holds a value. `#[init(expr)]` gives a field its starting value in place, and may use the fields before it. A command queue starts empty and a measurement starts at zero.
+- **Doc comments on a field become the docs of its methods.**
+- **A type that can't cross the way it's marked is a compile error on that field.** A `#[state]` must be `Copy` (so setting it can't allocate), and a `#[measure]` is one number.
+- **`#[control]` is how a controller checks and sends as one step.** While `execute` holds `self.sent.lock()`, no other clone of the controller can send.
+
+Every generated processor also carries a stopwatch and its own name. The host runs it with `processor.timed(budget_nanos, |p| p.process(..))`, and `controller.meter()` hands out the readings (see [Observing a Real-time Thread](/observability/real-time/)). `latency = <frames>` in the attribute declares how much the processor delays its output.
+
+### What the macro doesn't cover
+
+- **Events coming out of the processor** ("the loop wrapped", a MIDI message to write). There's no attribute for a real-time-to-control queue, so daw-lite's `midi-port` is still written by hand: a queue, and a writer thread that makes the system calls.
+- **Generic structs.** Put what varies in a field.
+- **Memory to free.** A `#[value]` drops the old value on the control side for you. Anything else you hand back yourself.
+- **`process` itself.** The macro can't see whether your code allocates. The test below does.
 
 ## A pair with commands: the transport
 
-daw-lite's transport takes actions in through a queue (commands: each one counts) and sends its state out through a triple buffer (a value: only the latest counts) (`examples/daw-lite/crates/transport-engine`):
+daw-lite's transport takes actions in (commands: each one counts) and sends its state out (a value: only the latest counts). The whole declaration:
+
+```rust,ignore
+// examples/daw-lite/crates/transport-engine/src/lib.rs
+#[architect::processor(name = "transport")]
+pub struct Transport {
+    #[command(capacity = 64)]
+    actions: TransportAction,
+    #[state]
+    pub state: TransportState,
+    #[measure]
+    pub now: Micros,
+    #[control]
+    #[init(state)]
+    expected: TransportState,
+    #[init(0)]
+    frames: u64,
+    sample_rate: u32,
+}
+```
+
+`expected` is what the state will be once everything already sent has been applied. `execute` checks each action against it, so two Plays sent within one block can't both pass (see [Actions](/actions/#one-function-runs-every-action)).
+
+From the outside:
 
 ```rust
 use transport::{TransportAction, TransportState};
@@ -144,27 +279,24 @@ Inside, the processor's whole job each block is short:
 ```rust,ignore
 // examples/daw-lite/crates/transport-engine/src/lib.rs
 pub fn process(&mut self, frames: u32) -> Block {
-    let done = self.frames.load(Ordering::Relaxed);
-    let (start, end) = (micros(done, self.sample_rate), micros(done + u64::from(frames), self.sample_rate));
-    let before = self.state;
+    let (start, end) = (micros(self.frames, self.sample_rate), micros(self.frames + u64::from(frames), self.sample_rate));
+    let mut state = self.state.get();
 
     // Actions take effect on a block boundary.
-    while let Ok(action) = self.actions.pop() {
-        if let Ok(next) = self.state.apply(action, start) {
-            self.state = next;
+    while let Some(action) = self.actions.pop() {
+        if let Ok(next) = state.apply(action, start) {
+            state = next;
         }
     }
     // Reaching the end of the song stops the transport.
-    if self.state.ended_at(start) {
-        self.state = self.state.apply(TransportAction::Stop, start).unwrap_or(self.state);
+    if state.ended_at(start) {
+        state = state.apply(TransportAction::Stop, start).unwrap_or(state);
     }
-    if self.state != before {
-        self.latest.write(self.state); // a swap: it can't be full, and it can't block
-        self.pump.unpark(); // one wake-up, only when something changed
-    }
+    self.state.set(state); // tells subscribers, and only if it changed
 
-    self.frames.store(done + u64::from(frames), Ordering::Relaxed);
-    Block { frames, playing: self.state.playing, start_beats: self.state.position_at(start), end_beats: self.state.position_at(end) }
+    self.frames += u64::from(frames);
+    self.now.set(end);
+    Block { frames, playing: state.playing, start_beats: state.position_at(start), end_beats: state.position_at(end) }
 }
 ```
 
@@ -180,64 +312,52 @@ The audio thread runs several processors in order. Put them in one struct, gener
 // examples/daw-lite/apps/assembly/src/lib.rs
 struct AudioThread<M> {
     transport: TransportProcessor,
-    clock: MidiClock,
+    clock: Timed<MidiClock>,
+    clips: ClipPlayerProcessor,
     midi: M,
 }
 
 impl<M: MidiOut> AudioThread<M> {
-    fn process(&mut self, frames: u32) {
-        let block = self.transport.process(frames);
-        self.clock.process(&block, &mut self.midi);
+    fn process(&mut self, frames: u32, budget_nanos: u64) {
+        let midi = &mut self.midi;
+        let block = self.transport.timed(budget_nanos, |transport| transport.process(frames));
+        self.clock.timed(budget_nanos, |clock| clock.process(&block, midi));
+        self.clips.timed(budget_nanos, |clips| clips.process(&block, midi));
     }
 }
 ```
+
+Each call goes through `timed`, which records how long that processor took, so a slow block names its cause. Two of the three are generated pairs. The MIDI clock is a plain struct with no controller, wrapped in `rt::Timed` so it's measured the same way.
 
 When the set of processors is chosen at run time (a plugin chain), use an enum of processors, or one `dyn` call per processor per block. Never one per sample.
 
 ## Proving it
 
-"Doesn't allocate" is tested, not assumed. The test replaces the allocator with one that counts on the calling thread, then runs 2,000 blocks with actions arriving:
+"Doesn't allocate" is tested, not assumed. It takes three lines: install the counting allocator, run the code inside `assert_no_alloc`, and the test fails if that thread allocated or freed anything.
 
 ```rust,ignore
 // examples/daw-lite/crates/transport-engine/tests/no_alloc.rs
-let before = ALLOCATIONS.with(Cell::get);
-for n in 0..2_000 {
-    if n == 500 {
-        controller.execute(Seek { beats: 1.0 }).unwrap();
+architect::rt::count_allocations!();
+// ...
+let beats = architect::rt::assert_no_alloc(|| {
+    let mut beats = 0.0;
+    for n in 0..2_000 {
+        if n == 500 {
+            controller.execute(Seek { beats: 1.0 }).unwrap();
+        }
+        beats = processor.process(256).end_beats;
     }
-    beats = processor.process(256).end_beats;
-}
-assert_eq!(ALLOCATIONS.with(Cell::get) - before, 0);
+    beats
+});
 ```
+
+It counts on the calling thread only, so a second thread can change things meanwhile: the clip player's test publishes new schedules from another thread while 20,000 blocks run (see [Playing the Shared Document](/real-time/following-the-document/#proving-it)).
 
 Processors are also tested without a device: call `process` by hand with known input and compare the output. Every daw-lite test runs that way, so they're exact and need no sound card.
 
-## Where this is going: declare the kind, and the wiring follows
+## Where this is going
 
-Today a pair is written by hand, as above. The plan is a macro, `#[architect::processor]`, where each field says which [kind of state](/state/kinds/) it is, and the plumbing for that kind is generated. This is a design, not built yet:
-
-```rust,ignore
-#[architect::processor]
-pub struct Gain {
-    /// Document: saved, synced to everyone in the session, undoable.
-    /// Reaches the audio thread as an atomic, smoothed.
-    #[document(range = -60.0..=12.0, default = 0.0, unit = "dB")]
-    level: Param<f32>,
-
-    /// Measurement: written by the processor, read by anyone at their own rate.
-    #[measurement]
-    peak: Meter<f32>,
-}
-```
-
-From that, the controller would get:
-
-- `set_level` as an [action](/actions/), which commits to the shared [document](/collaboration/documents/). Every device's controller follows the document and updates its own processor, so a fader moved on one machine moves on all of them;
-- a gesture (`begin`, live values through presence, `end`) that lands as one change and one [undo](/state/undo/) step;
-- `peak()`, read from the atomic;
-- the parameter's range, unit and text form, for generic UIs and plugin formats.
-
-So the state kinds aren't only vocabulary. They're what the macro is told, and a field can't be saved, synced or undone by accident: it is what it's declared to be.
+The macro knows how a field crosses a thread. It doesn't yet know what [kind of state](/state/kinds/) the field is. The next step, which is a design and not built, is for a field to say that too: a `#[value]` that is also Document state would be saved, synced to everyone in the session and undoable, with the controller following the shared [document](/collaboration/documents/) and a gesture landing as one [undo](/state/undo/) step. Today that link is written by hand, once: the engine's hub tells the clip player to `follow` the timeline whenever the document changes.
 
 ## Rules
 
@@ -250,6 +370,10 @@ So the state kinds aren't only vocabulary. They're what the macro is told, and a
 
 **For the pair:**
 
+- **Declare the pair with `#[architect::processor]`.** Write one by hand only for what the macro doesn't cover, and say why in the crate's docs.
+- **Ask of each field: is it a command, a value, state, or a measurement?** The answer is its attribute.
+- **Keep a command field private** when actions must be checked, and give the controller one `execute`.
+- **Every pair has a test with `assert_no_alloc`.**
 - The processor is owned by one thread and never shared. The controller holds no reference to it.
 - A change of meaning (what an action does, when it's refused) is a pure function in the contract, not code in the processor.
 - A processor crate is `no_std` when it can be, so it also builds for the browser (an AudioWorklet) and for embedded.

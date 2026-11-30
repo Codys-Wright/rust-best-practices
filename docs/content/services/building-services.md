@@ -459,6 +459,8 @@ assert_eq!(cache.lookup("my-key").await.unwrap(), "Cached by Mock: my-key");
 
 Which to use: fake the *dependency* (`MemoryFs`) when the test is about `FsCache`; fake the *service* (`CacheFake`) when the test is about something that uses a cache.
 
+Both fakes above are written by hand, to show there's nothing hidden in one. In our own crates a fake that only answers and records isn't written: `#[architect::service(fake)]` generates it (see [Testing Against a Fake](/services/testing-with-a-fake/)). `MemoryFs` is the kind still worth writing by hand, because it *behaves*: it really holds files.
+
 ## Rules
 
 - **A service's dependencies are its constructor's `Deps`**, never its trait's method parameters.

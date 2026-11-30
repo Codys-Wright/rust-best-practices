@@ -114,29 +114,36 @@ The engine has exactly one way in. Every front end ends up here:
 
 ```rust,ignore
 // examples/daw-lite/crates/transport-engine/src/lib.rs
-/// Run an action. **Every** front end comes through here: the UI, the
-/// CLI, MCP, a control surface. The action is checked with the same
-/// rule the processor applies, traced, then queued for the next block.
-/// `Ok` means the processor will apply it.
-#[tracing::instrument(name = "action", skip(self), err)]
 pub fn execute(&self, action: TransportAction) -> Result<(), TransportError> {
     let now = self.now();
-    let mut sending = self.sending.lock().expect("sending lock");
+    let mut expected = self.expected.lock(); // held across the check and the send
     // The same two steps the processor takes, with the same rules.
-    let mut expected = sending.expected;
-    if expected.ended_at(now) {
-        expected = expected.apply(TransportAction::Stop, now).unwrap_or(expected);
+    let mut state = *expected;
+    if state.ended_at(now) {
+        state = state.apply(TransportAction::Stop, now).unwrap_or(state);
     }
-    let next = expected.apply(action, now)?;
-    sending.actions.push(action).map_err(|_| TransportError::Busy)?;
-    sending.expected = next;
+    let next = state.apply(action, now)?;
+    self.send_actions(action).map_err(|_full| TransportError::Busy)?;
+    *expected = next;
     Ok(())
 }
 ```
 
-An action is checked against the state as it will be once everything already sent has been applied, not against the state subscribers last saw. Otherwise two Plays sent within one audio block would both pass, and the second caller would be told "done" for something that was then ignored.
+An action is checked against the state as it will be once everything already sent has been applied (`expected`), not against the state subscribers last saw. Otherwise two Plays sent within one audio block would both pass, and the second caller would be told "done" for something that was then ignored.
 
-Because it's the only way in, anything it does covers every caller, with no way to bypass it: the check, the `tracing` span (one per action, with the action as a field, and the error if it's refused), and later undo and permissions.
+Nothing outside the engine calls that function by name. They hold the transport as a [service](/services/defining-services/), and `execute` is a method of it:
+
+```rust,ignore
+// examples/daw-lite/crates/transport/src/lib.rs
+#[architect::service(fake)]
+pub trait Transport {
+    #[traced(name = "action", record(action))]
+    fn execute(&self, action: TransportAction) -> Result<(), TransportError>;
+    // ...
+}
+```
+
+Because it's the only way in, anything it does covers every caller, with no way to bypass it: the check, the `tracing` span (one per action, named `action`, with the action as a field and the error if it's refused: that's the `#[traced]` line, see [Tracing a Service](/services/tracing-a-service/)), and later undo and permissions.
 
 ```rust
 use transport::{TransportAction, TransportError, TransportState};
@@ -159,7 +166,7 @@ None of the front ends contain logic. Each one turns its input into a `Transport
 ```rust,ignore
 // examples/daw-lite/apps/server/src/main.rs
 async fn action(
-    State(transport): State<TransportController>,
+    State(transport): State<TransportRef>,
     Json(action): Json<TransportAction>,
 ) -> Result<(), (StatusCode, Json<TransportError>)> {
     transport.execute(action).map_err(|error| (StatusCode::UNPROCESSABLE_ENTITY, Json(error)))

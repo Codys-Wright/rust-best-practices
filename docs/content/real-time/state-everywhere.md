@@ -56,14 +56,21 @@ processor ──▶ latest-value slot ──▶ pump ──▶ watch channel ─
 - **`tokio::sync::watch`** holds the latest state and wakes every subscriber when it changes. This is where "reactive" comes from.
 
 ```rust,ignore
-// examples/daw-lite/crates/transport-engine/src/lib.rs: the pump, whole
-while !state_in.is_closed() {
-    if latest_out.updated() {
-        state_in.send_replace(*latest_out.read());
+// architect/crates/architect/src/rt.rs: the pump inside `rt::state`
+loop {
+    if output.updated() {
+        publish.send_replace(*output.read());
+    }
+    // Nobody left to tell, or nothing more to say.
+    if publish.is_closed() || writer_alive.strong_count() == 0 {
+        // ...
+        break;
     }
     thread::park_timeout(Duration::from_millis(250));
 }
 ```
+
+You don't write any of this. A field marked `#[state]` in an [`#[architect::processor]`](/real-time/controller-processor/#declare-how-each-field-crosses) struct gets the slot, the pump and the channel: the processor calls `self.state.set(next)`, and the controller has `state()` and `subscribe_state()`.
 
 A subscriber never polls. It waits, and is woken:
 
@@ -101,9 +108,9 @@ The UI is a separate process (here, a browser). The engine pushes each new state
 
 ```rust,ignore
 // examples/daw-lite/apps/server/src/main.rs
-async fn state(State(transport): State<TransportController>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let updates = WatchStream::new(transport.subscribe()).map(move |state| {
-        Ok(Event::default().json_data(Update { state, now: transport.now() }).expect("an update is JSON"))
+async fn state(State(transport): State<TransportRef>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let updates = transport.states().map(move |state| {
+        Ok(Event::default().json_data(Update { state, now: transport.now() }).expect("an update is plain numbers, which always encode as JSON"))
     });
     Sse::new(updates).keep_alive(KeepAlive::default())
 }

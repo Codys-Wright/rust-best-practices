@@ -114,7 +114,7 @@ assert_eq!(why, Some(TransportError::NotPlaying));
 ```rust,ignore
 // examples/daw-lite/apps/ui/src/lib.rs
 button {
-    disabled: state.apply(TransportAction::Play, engine_now).is_err(),
+    disabled: state.apply(TransportAction::Play, (now() + clock_offset) as Micros).is_err(),
     onclick: move |_| send(Frame::Action(TransportAction::Play)),
     "Play"
 }
@@ -185,12 +185,17 @@ In daw-lite a transport action runs in the engine, which may be another process 
 3. The screen shows it as a notice.
 
 ```rust,ignore
-// examples/daw-lite/apps/server/src/main.rs
-Some(Frame::Action(action)) => match self.transport.execute(action) {
+// examples/daw-lite/apps/server/src/hub.rs
+Some(Frame::Action(action)) => match self.deps.transport.execute(action) {
     Ok(()) => Vec::new(),
-    Err(refused) => vec![Frame::Refused(refused)], // the error itself, not its text
+    Err(refused) => {
+        tracing::warn!({ metric::ACTIONS_REFUSED } = 1_u64, reason = %refused, "refused");
+        vec![Frame::Refused(refused)]
+    }
 },
 ```
+
+What goes back is the error itself, not its text. The hub has a test for exactly this, against a fake transport that refuses (`a_refused_action_comes_back_as_the_error_itself`, in the same file).
 
 The error crosses as a value. `TransportError` derives `serde`, so it arrives as the same enum, and the screen can still place it and word it:
 
@@ -296,7 +301,7 @@ std::panic::set_hook(Box::new(|info| {
     if let Some(body) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.body()) {
         let _ = body.insert_adjacent_html(
             "afterbegin",
-            r#"<div style="position:fixed;inset:0 0 auto 0;z-index:99;…">This tab hit an error and has stopped updating. <a href="">Reload</a> to rejoin the session.</div>"#,
+            // (the banner: a bar across the top saying this tab has stopped, with a Reload link)
         );
     }
 }));

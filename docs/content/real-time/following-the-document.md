@@ -10,7 +10,7 @@ So playback is a [Controller/Processor pair](/real-time/controller-processor/) l
 - **The controller follows the document.** When the timeline changes, it works out a *schedule* (what to play, in the form the audio thread wants) and publishes it.
 - **The processor plays the latest schedule.** Each block, it sends a note on where a clip starts and a note off where one ends, on the exact frame.
 
-This is daw-lite's `clip-player` crate, 143 lines.
+This is daw-lite's `clip-player` crate, 145 lines (`wc -l crates/clip-player/src/lib.rs`).
 
 ## The whole thing, from the outside
 
@@ -52,17 +52,28 @@ The schedule is a value. If the document changes ten times during one block (a h
 
 A [triple buffer](https://docs.rs/triple_buffer) is three copies of the value that the two sides pass around by swapping. The writer fills the one it holds and publishes it. The reader swaps to the newest whenever it looks. Nobody waits, nothing is copied, and the lists themselves are only ever grown or freed by the writer.
 
+In code, that's one attribute. The schedule is a field marked `#[value]`, and [`#[architect::processor]`](/real-time/controller-processor/#declare-how-each-field-crosses) writes the triple buffer round it:
+
 ```rust,ignore
 // examples/daw-lite/crates/clip-player/src/lib.rs
+#[architect::processor(name = "clip player")]
+pub struct ClipPlayer {
+    #[value]
+    #[init(Vec::new())]
+    schedule: Vec<Voice>,
+    #[measure]
+    pub sounding: u32,
+    #[init([None; MAX_SOUNDING])]
+    voices: [Option<Voice>; MAX_SOUNDING],
+}
 
 // The control side. Allocation is fine here.
 pub fn follow(&self, timeline: &Timeline) {
-    let mut schedule = self.schedule.lock().expect("schedule lock");
-    let voices = schedule.input_buffer_mut();
-    voices.clear();
-    voices.extend(timeline.clips().iter().map(Voice::from));
-    voices.sort_by_key(|voice| voice.id); // the processor looks clips up by id
-    schedule.publish();
+    self.set_schedule_with(|voices| {
+        voices.clear();
+        voices.extend(timeline.clips().iter().map(Voice::from));
+        voices.sort_by_key(|voice| voice.id); // the processor looks clips up by id
+    });
 }
 
 // The audio thread.
@@ -72,37 +83,51 @@ pub fn process(&mut self, block: &Block, out: &mut impl MidiOut) {
 }
 ```
 
+`set_schedule_with` is generated from the field's name. It hands `follow` a buffer to fill and publishes it. The buffer is one of the three taking turns, so it holds an older schedule, not the last one: `follow` clears it and fills it, and the list's memory is reused.
+
 `follow` can't fail and never waits for the audio thread. That's worth more than it sounds: the code that calls it has no error to handle and no "busy" case to think about.
 
-The lock in `follow` is between control-side callers only. The audio thread never takes it.
+The schedule field is private, so `follow` is the only way to change what plays. The lock inside the generated writer is between control-side callers only. The audio thread never takes it.
 
 ## Where it's called
 
 One line, where the engine takes in a change to the document:
 
 ```rust,ignore
-// examples/daw-lite/apps/server/src/main.rs
+// examples/daw-lite/apps/server/src/hub.rs
 Some(frame @ Frame::Doc(_)) => {
-    let mut session = self.session.lock().expect("session");
-    session.receive([frame]);
-    let timeline = session.timeline();
-    self.clips.follow(&timeline);
+    let timeline = {
+        let mut session = self.session();
+        session.receive([frame]);
+        session.timeline()
+    };
+    self.deps.playback.follow(&timeline);
     // ...
 }
 ```
 
 It doesn't matter who made the change or how it arrived. The engine is one more participant holding a copy of the document, and its audio thread plays whatever that copy says.
 
-And three lines to put the processor on the audio thread, after the transport it follows:
+The hub doesn't know it's talking to a clip player. `playback` is a [service](/services/defining-services/) handle (`PlaybackRef`): the contract is two methods, `follow` and `sounding`, in a 36-line crate, and the clip player's controller implements it. That's what lets the hub be tested with no audio thread at all. The test hands it a `FakePlayback` and checks what it was told to follow:
+
+```rust,ignore
+// examples/daw-lite/apps/server/src/hub.rs
+assert_eq!(rig.playback.calls(), [PlaybackCall::Follow { timeline: timeline.clone() }], "the audio thread is told to play the result");
+```
+
+And three edits put the processor on the audio thread, after the transport it follows: a field, a line where the chain is built, and this line in `process`:
 
 ```rust,ignore
 // examples/daw-lite/apps/assembly/src/lib.rs
-fn process(&mut self, frames: u32) {
-    let block = self.transport.process(frames);
-    self.clock.process(&block, &mut self.midi);
-    self.clips.process(&block, &mut self.midi);
+fn process(&mut self, frames: u32, budget_nanos: u64) {
+    let midi = &mut self.midi;
+    let block = self.transport.timed(budget_nanos, |transport| transport.process(frames));
+    self.clock.timed(budget_nanos, |clock| clock.process(&block, midi));
+    self.clips.timed(budget_nanos, |clips| clips.process(&block, midi));
 }
 ```
+
+`timed` runs the block and records how long it took, so the clip player shows up in the engine's meters by name without anything else being written.
 
 ## What changes mid-note
 
@@ -119,7 +144,7 @@ Stopping the transport silences everything, and a seek does the same and then st
 
 ## Proving it
 
-Three claims, each with a test anyone can rerun (`cargo test -p clip-player`, 1.6 s):
+Three claims, each with a test anyone can rerun (`cargo test -p clip-player`, 0.2 s once built):
 
 - **Sample-exact.** `a_clip_plays_from_its_first_frame_to_its_last` compares frames, as above.
 - **Follows the document while playing.** `it_follows_the_document_while_playing` changes the timeline between blocks and checks every message.
@@ -127,12 +152,15 @@ Three claims, each with a test anyone can rerun (`cargo test -p clip-player`, 1.
 
 ```rust,ignore
 // examples/daw-lite/crates/clip-player/tests/no_alloc.rs
-let before = ALLOCATOR_CALLS.with(Cell::get);
-for n in 0..20_000u64 {
-    let start = (n as f64 * block_beats) % 64.0;
-    processor.process(&Block { frames: 256, playing: true, start_beats: start, end_beats: start + block_beats }, &mut out);
-}
-let calls = ALLOCATOR_CALLS.with(Cell::get) - before;
+architect::rt::count_allocations!();
+// ...
+let ((), calls) = architect::rt::allocator_calls(|| {
+    for n in 0..20_000u64 {
+        let start = (n as f64 * block_beats) % 64.0;
+        processor.process(&Block { frames: 256, playing: true, start_beats: start, end_beats: start + block_beats }, &mut out);
+    }
+});
+// ...
 assert_eq!(calls, 0, "the audio thread allocated or freed");
 ```
 
@@ -141,30 +169,37 @@ assert_eq!(calls, 0, "the audio thread allocated or freed");
 A test proves what the code does on the day it's written. The running engine also measures itself: every block is timed against its budget (256 frames at 48 kHz must finish in 5.3 ms), and the numbers are recorded into atomics, which is all a real-time thread is allowed to do.
 
 ```rust
-// How the audio thread records, and how anything else reads.
-let (recorder, reader) = rt_stats::block_stats();
+use architect::rt;
+
+// A meter: the recorder for the audio thread, the meter for anyone else.
+let (meter, recorder) = rt::block_meter("clip player");
 
 // On the audio thread, once per block: a few atomic adds.
 recorder.record(3_000, 5_333_333);      // took 3 µs, budget 5.3 ms
 recorder.record(9_000_000, 5_333_333);  // took 9 ms: over budget, an audible glitch
 
 // Anywhere else, at any pace.
-let stats = reader.snapshot();
+let stats = meter.stats();
 assert_eq!((stats.blocks, stats.over_budget), (2, 1));
 assert_eq!(stats.max_micros, 9_000.0);
 ```
 
-The engine serves those numbers at `GET /stats`, and the command line prints them. From the engine running on this machine, playing three clips with a desktop app and browsers connected:
+Every generated processor has one of these already; `timed`, above, is what records into it.
+
+The engine serves those numbers at `GET /stats`, and the command line prints them, one row per processor. From the engine running on this machine (`just stats`, 2026-11-30):
 
 ```text
-$ just stats
-audio blocks   22390 processed, 0 over budget
-block time     mean 3.6 µs, half under 4 µs, 99% under 16 µs, longest 559 µs
-clips sounding 0
-midi messages  1544
+                       load     peak       mean  99% under    longest   over  latency
+audio thread         0.097%   51.92%     5.2 µs      32 µs    2769 µs      0        0
+transport            0.038%   50.27%     2.0 µs      16 µs    2681 µs      0        0
+midi clock           0.003%    0.62%     0.2 µs       2 µs      33 µs      0        0
+clip player          0.042%   17.56%     2.3 µs      16 µs     936 µs      0        0
+wake-up lateness     1.523%  219.50%    81.2 µs    1024 µs   11707 µs     10        0
+
+blocks             15117
 ```
 
-So the transport, the MIDI clock and the clip player together use about a thousandth of the budget. "Over budget" is the number to watch: each one is a glitch someone would hear. [Observability](/observability/) covers turning these into metrics.
+So the transport, the MIDI clock and the clip player together use about a thousandth of the budget on average, and no block went over. The peaks (half a budget, once) and the ten late wake-ups are the machine being busy with a build while a stand-in audio thread with no real-time priority waited its turn. [Observing a Real-time Thread](/observability/real-time/) reads a table like this one line by line.
 
 ## What the UI shows
 

@@ -247,45 +247,78 @@ fn hold(repo: Box<dyn UserRepo>) {}
 # fn main() {}
 ```
 
-So service methods return a boxed future instead. Implementations still write ordinary `async` code inside `Box::pin(async move { … })`:
+So a service trait is declared with `#[architect::service]`. You write plain `async fn`, in the trait and in every implementation, and the macro generates what `dyn` needs beside it:
 
 ```rust
-# use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
-/// Natively `Send`; drop the `Send` for wasm, where nothing is.
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
+# use std::{collections::HashMap, sync::Arc};
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum RepoError {
     #[error("no user with id {0}")]
     NotFound(u64),
 }
 
-pub trait UserRepo: Send + Sync {
-    fn get(&self, id: u64) -> BoxFuture<'_, Result<String, RepoError>>;
+#[architect::service]
+pub trait UserRepo {
+    async fn get(&self, id: u64) -> Result<String, RepoError>;
 }
 
 pub struct MemoryRepo(HashMap<u64, String>);
 
+/// An implementation: ordinary `async fn`, no macro.
 impl UserRepo for MemoryRepo {
-    fn get(&self, id: u64) -> BoxFuture<'_, Result<String, RepoError>> {
-        Box::pin(async move { self.0.get(&id).cloned().ok_or(RepoError::NotFound(id)) })
+    async fn get(&self, id: u64) -> Result<String, RepoError> {
+        self.0.get(&id).cloned().ok_or(RepoError::NotFound(id))
     }
+}
+
+/// Generic code takes `impl UserRepo`: static dispatch, nothing boxed.
+async fn greeting(repo: &impl UserRepo, id: u64) -> Result<String, RepoError> {
+    Ok(format!("Hello, {}", repo.get(id).await?))
 }
 
 # #[tokio::main(flavor = "current_thread")]
 # async fn main() {
-let repo: Arc<dyn UserRepo> = Arc::new(MemoryRepo(HashMap::from([(1, "Alice".into())])));
-assert_eq!(repo.get(1).await, Ok("Alice".into()));
+let memory = MemoryRepo(HashMap::from([(1, "Alice".into())]));
+assert_eq!(greeting(&memory, 1).await, Ok("Hello, Alice".into()));
+
+// The handle: what other crates hold. It's a `UserRepo` too.
+let repo: UserRepoRef = Arc::new(memory);
+assert_eq!(greeting(&repo, 1).await, Ok("Hello, Alice".into()));
 assert_eq!(repo.get(2).await, Err(RepoError::NotFound(2)));
 # }
 ```
 
-The box costs one allocation per call, which is nothing next to the I/O.
+What the macro adds next to `trait UserRepo`:
+
+| | What it is |
+|---|---|
+| `UserRepoRef` | `Arc<dyn DynUserRepo>`: the handle other crates hold. A crate that holds only the handle never rebuilds when an implementation changes |
+| `DynUserRepo` | a twin of the trait that `dyn` can use, implemented for every `UserRepo`. You rarely name it |
+| `UserRepo` for the handle, `Arc<T>`, `Box<T>` and `&T` | so one generic function takes a concrete implementation or a handle alike |
+
+What it costs, measured in `architect`'s own tests (`cargo test --test zero_cost` in `architect/`):
+
+| Call | Allocations |
+|---|---|
+| through `impl UserRepo`, sync or async | 0 |
+| through the handle, a sync method | 0 |
+| through the handle, an `async` method | 1 (the boxed future) |
+
+So the box is only paid where someone chose `dyn`, and it's nothing next to the I/O behind most async methods. The same macro gives the rest of this section:
+
+| Page | What it adds |
+|---|---|
+| [Subscriptions](/services/subscriptions/) | a method that returns a feed the caller keeps |
+| [Testing Against a Fake](/services/testing-with-a-fake/) | `#[architect::service(fake)]`: a generated fake that records calls and answers what the test says |
+| [What a Feature Needs](/services/what-a-feature-needs/) | `#[derive(architect::Deps)]`: a struct of handles, built from implementations |
+| [Tracing a Service](/services/tracing-a-service/) | `Traced`: a span round every call, added once where the app is built |
+
+A service that only has sync methods doesn't need the macro to work: a plain trait and `Arc<dyn Trait>`, as on the rest of this page, is the same thing written by hand. Use the macro anyway. The fake, the handle type and the tracing come with it, and a service usually grows an `async` method later.
 
 ## Rules
 
-- **A service is a trait in a contract crate**, with a `…Ref = Arc<dyn Trait>` alias. Its error enum lives next to it (see [Expected Errors](/error-management/expected-errors/)).
+- **A service is a trait in a contract crate, declared with `#[architect::service(fake)]`.** That gives it its handle (`…Ref`) and its fake. Its error enum lives next to it (see [Expected Errors](/error-management/expected-errors/)).
 - **What a function needs are its parameters. What a service needs is its `Deps` struct**, one field per service, passed to its constructor.
 - **A trait never mentions an implementation's dependencies.** Config and other services go to the implementation's constructor.
-- **Async service methods return `BoxFuture`**, so the trait stays usable as `dyn`.
+- **Async service methods are plain `async fn`.** The macro makes the trait usable as `dyn`; nobody writes `BoxFuture` by hand.
 - **Services are supplied in one place**, the assembly crate (or a test), never looked up from a global, a static or a type map.

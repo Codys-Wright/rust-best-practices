@@ -18,10 +18,11 @@ The goal of the layout is that a change has **one obvious place**, the compiler 
 | A new gesture | a case in `gesture::step`, and its test | `ui` | the screen's components |
 | A new kind of message | a variant of `Frame` | `session` | the encoding, the carriers |
 | A new metric | a constant in the list of names, and a field on an event | `telemetry`, wherever it happens | the setup, the exporter |
-| Something new on the audio thread (play the clips) | a Controller/Processor pair | a new crate, three lines in `assembly`, one in the engine | the UI, the document, the network |
+| Something new on the audio thread (play the clips) | a struct whose fields say how each crosses (`#[architect::processor]`), and what a block does | a new crate, and three edits in `assembly`: a field, a line in `process`, a line where the chain is built | the wiring between the threads, the meters (its name and block times are reported with nothing more written), the UI, the document, the network |
+| A new service the rest of the app can call | a trait with `#[architect::service(fake)]`, and its implementation | a contract crate, an implementation crate, a field in the `Deps` of whoever uses it | a fake (generated), a handle type (generated), tracing (the assembly wraps it once) |
 | A new device to run on | a `Platform`: a clock, a frame timer, a connection | a new app crate (the desktop app is 98 lines) | the screen itself |
 | A new way to connect | something with a `send` and an `incoming` | a new carrier crate | the session, the UI |
-| A new measurement | an atomic in the pair, read where it's wanted | the pair's crate | the audio thread's rules |
+| A new measurement | a `#[measure]` field on the pair, set in `process` | the pair's crate | the atomic, the method that reads it (both generated) |
 
 ## A worked example: a new action
 
@@ -124,6 +125,17 @@ Measured on this repository (a warm build, `examples/daw-lite`, 19 crates). Afte
 touch crates/clip-player/src/lib.rs && cargo build -p server   # and so on
 ```
 
+Measured again on 2026-11-30, after the pairs and services moved onto the `architect` macros (20 crates now, and this time rebuilding all three apps: `cargo build -p server -p cli -p desktop`):
+
+| You edited | Crates rebuilt | Time |
+|---|---|---|
+| `clip-player` (an implementation) | 3: itself, `assembly`, `server` | 2.0 s |
+| `transport-engine` (an implementation) | 3: itself, `assembly`, `server` | 1.9 s |
+| `transport` (a contract) | 10 | 2.1 s |
+| `architect-macros` (the macros themselves) | 13 | 2.2 s |
+
+The first two rows are the claim this whole layout exists for: an implementation is known to the assembly and to nothing else. The desktop app, the browser UI and the session aren't rebuilt, because none of them can name it.
+
 Every test in the workspace (43 of them, including 100 simulated people editing over a network that loses a fifth of its messages) runs in 5.5 seconds: `just test`. One crate's tests run in under 2.
 
 Those numbers are small because of the layout, not because the example is. An implementation is depended on by the assembly crate and nothing else, so editing one rebuilds itself, the assembly and the app. [Builds, kache and CI](/getting-started/builds/) has the measurements at 89 crates.
@@ -150,7 +162,9 @@ just do seek beats=8
 | A contract that depends on an implementation, or an app that skips the assembly | `cargo xtask layout` |
 | A rule that's wrong | the contract's own tests, with plain values |
 | Two devices disagreeing after a merge | the convergence tests in `timeline-doc` |
-| Allocating on the audio thread | a test that counts allocator calls on that thread |
+| Allocating on the audio thread | a test with `architect::rt::assert_no_alloc`, which counts allocations and frees on that thread |
+| A field crossing to the audio thread the wrong way | the compiler: a `#[state]` that isn't `Copy` or a `#[measure]` that isn't a number is an error on that field |
+| The engine mishandling a message | the hub's tests, against generated fakes (`cargo test -p server`: ten of them, no engine and no network) |
 | A note on the wrong frame | a test that calls `process` by hand and compares frames |
 | A slow block | `just stats`: the count of blocks over budget |
 | A screen that stopped updating | the panic banner (see [Showing Errors in the UI](/error-management/showing-errors-in-the-ui/)) |
@@ -162,6 +176,8 @@ Honest gaps, so nobody assumes they're solved:
 - **A new `TransportAction` isn't checked against the command line's list.** The list comes from the schema, and a variant the schema describes in an unusual shape would be skipped silently. A test that counts both would close it.
 - **Presence is one JSON value per person.** Fine at this size. At a hundred people it should send only the fields that changed.
 - **The engine holds the timeline in memory.** Restart it and browsers must reload; nothing is saved to disk yet.
+- **Events coming out of a processor are still wired by hand.** `#[architect::processor]` covers commands, values, state and measurements. A queue of things that happened on the audio thread (a MIDI message to write) isn't one of them, so `midi-port` is a hand-written queue and writer thread.
+- **A controller says each service method twice.** `TransportController` has its own `execute`, and its `impl Transport` forwards to it, one line per method. It keeps the pair usable without the trait in scope, and it's boilerplate.
 
 ## Rules
 

@@ -12,6 +12,13 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+# `#[architect::service(fake)]` generates its fake in test builds and when
+# the crate's `fake` feature is on. A page's examples are built as this
+# crate's doc tests, so it's on here.
+[features]
+default = ["fake"]
+fake = []
+
 [dependencies]
 thiserror = "2"
 eyre = "0.6"
@@ -39,6 +46,8 @@ midi-clock = { path = "../../examples/daw-lite/crates/midi-clock" }
 midi = { path = "../../examples/daw-lite/crates/midi" }
 timeline = { path = "../../examples/daw-lite/crates/timeline" }
 clip-player = { path = "../../examples/daw-lite/crates/clip-player" }
-rt-stats = { path = "../../examples/daw-lite/crates/rt-stats" }
+architect = { path = "../../architect/crates/architect", features = ["rt", "fake", "tracing"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+playback = { path = "../../examples/daw-lite/crates/playback" }
 session = { path = "../../examples/daw-lite/apps/session" }
 osc-out = { path = "../../examples/daw-lite/crates/osc-out" }

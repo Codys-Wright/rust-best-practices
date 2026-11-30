@@ -33,20 +33,26 @@ Adding a span changes nothing about the function's type or its result.
 
 **Which functions get a span:**
 
-- every method of a [service](/services/defining-services/) implementation;
-- `execute`, the one place every [action](/actions/) goes through;
-- anything that waits on the outside world (a file, a socket, another process);
-- anything you've ever asked "how long does that take" about.
+- every method of a [service](/services/defining-services/). You don't write those: the service is wrapped in `Traced` once, where the app is built, and every call through it has a span (see [Tracing a Service](/services/tracing-a-service/));
+- free functions that wait on the outside world (a file, a socket, another process): `#[tracing::instrument]`;
+- anything you've ever asked "how long does that take" about: `#[tracing::instrument]`.
 
 Small pure functions don't. A span costs about 3 ns when nobody's listening and about 300 ns when someone is (see [Performance](/observability/performance/)), so they're cheap, but a trace with ten thousand spans is hard to read. And nothing in `process` gets one (see [Observing a Real-time Thread](/observability/real-time/)).
 
-daw-lite's `execute` is the model. One attribute, and every transport action from the UI, the CLI, HTTP or an MCP client is a span with the action as a field and the refusal recorded if there is one:
+daw-lite's `execute` is the model. One line on the service trait, and every transport action from the UI, the CLI, HTTP or an MCP client is a span named `action`, with the action as a field and the refusal recorded if there is one:
 
 ```rust,ignore
-// examples/daw-lite/crates/transport-engine/src/lib.rs
-#[tracing::instrument(name = "action", skip(self), err)]
-pub fn execute(&self, action: TransportAction) -> Result<(), TransportError> {
+// examples/daw-lite/crates/transport/src/lib.rs
+#[traced(name = "action", record(action))]
+fn execute(&self, action: TransportAction) -> Result<(), TransportError>;
 ```
+
+```text
+ INFO action{action=Play}: close time.busy=6.02µs time.idle=8.52µs
+ERROR action{action=Play}: failed error=already playing
+```
+
+(From the engine: `daw do play` twice. The second is refused, and the reason is inside its span.)
 
 ## Seeing spans
 
@@ -422,7 +428,8 @@ Because apps only speak OTLP to a collector, changing where telemetry ends up is
 
 ## Rules
 
-- **`#[tracing::instrument(skip_all, fields(...))]` on every service method, on `execute`, and on anything that waits on the outside world.**
+- **A service is wrapped in `Traced` where the app is built.** Its methods don't carry `#[tracing::instrument]`.
+- **`#[tracing::instrument(skip_all, fields(...))]` on free functions that wait on the outside world.**
 - **`err` on every instrumented function that returns `Result`.**
 - **Declare every field a span can have**, with `Empty` for the ones filled in later.
 - **A spawned task gets `.in_current_span()`** (or `.instrument(span)`), or it's a trace of its own.

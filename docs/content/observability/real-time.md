@@ -14,7 +14,7 @@ So the measuring is split the same way the work is:
 
 ## The recorder and the reader
 
-One pair, made together, like any controller and processor. This is the code of daw-lite's `rt-stats` crate (which is also `no_std`, so it builds anywhere a processor does):
+One pair, made together, like any controller and processor. You don't write it: it's `architect::rt::block_meter`, and every [`#[architect::processor]`](/real-time/controller-processor/#declare-how-each-field-crosses) has one built in. This is its core, cut down to what fits on a page, because it's worth knowing what a meter costs and why its numbers can be trusted:
 
 ```rust
 use std::sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}};
@@ -141,9 +141,11 @@ Not inside a processor. The loop that *calls* `process` times it, and the proces
 ```rust,ignore
 // examples/daw-lite/apps/assembly/src/lib.rs, in the audio thread's loop
 let began = Instant::now();
-audio.process(frames);
-stats.record(began.elapsed().as_nanos() as u64, budget_nanos);
+late.record(began.saturating_duration_since(due).as_nanos() as u64, budget_nanos);
+thread.time(budget_nanos, || audio.process(frames, budget_nanos));
 ```
+
+`thread` and `late` are two recorders from `rt::block_meter`: one for the whole block (`time` reads the clock before and after the closure), one for how late the thread was woken.
 
 The budget is the block's own length: 256 frames at 48 kHz is 5,333,333 ns.
 
@@ -161,44 +163,71 @@ So every block is measured, always, in every build. There's no "profiling mode" 
 
 A DAW's performance meter lists every track and plug-in with the CPU it uses and the delay it adds. That's what finds a bottleneck: "the audio thread is at 40%" says something is slow, and the list says what.
 
-`rt_stats::timed` wraps one processor in a stopwatch. The chain is built from wrapped processors, and each call goes through `run`:
+A processor made by `#[architect::processor]` has the stopwatch built in: the host calls `processor.timed(budget, |p| p.process(..))`, and the controller hands out the readings with `meter()`. A processor written by hand (daw-lite's MIDI clock is a plain struct) says its name, and `rt::timed` puts the same stopwatch round it:
 
 ```rust
-use rt_stats::timed;
+use architect::rt::{self, Metered, Processor};
+
+/// A processor written by hand says its name (and its delay, if it has one).
+struct Doubler;
+impl Processor for Doubler {
+    const NAME: &'static str = "doubler";
+}
+impl Doubler {
+    fn process(&mut self, sample: f32) -> f32 {
+        sample * 2.0
+    }
+}
 
 # fn main() {
-// A processor is anything; here, a function that doubles a number.
-let (mut doubler, stats) = timed(|sample: f32| sample * 2.0);
+let mut doubler = rt::timed(Doubler);
 
-// On the real-time thread: do one block's work through `run`.
+// On the real-time thread: one block's work, through `timed`.
 let budget_nanos = 5_333_333; // 256 frames at 48 kHz
-assert_eq!(doubler.run(budget_nanos, |double| double(0.25)), 0.5);
+assert_eq!(doubler.timed(budget_nanos, |doubler| doubler.process(0.25)), 0.5);
 
-// Anywhere else.
-let snapshot = stats.snapshot();
-assert_eq!((snapshot.blocks, snapshot.over_budget), (1, 0));
-assert!(snapshot.load_percent < 1.0, "it used a tiny share of the block's time");
+// Anywhere else: the meter.
+let meter = doubler.meter();
+assert_eq!((meter.name(), meter.stats().blocks, meter.stats().over_budget), ("doubler", 1, 0));
+assert!(meter.stats().load_percent < 1.0, "it used a tiny share of the block's time");
 # }
 ```
 
-In daw-lite the audio thread is three of them, and adding a fourth is one more line in each place:
+In daw-lite the audio thread is three processors, two generated and one by hand, all called the same way:
 
 ```rust,ignore
 // examples/daw-lite/apps/assembly/src/lib.rs
 struct AudioThread<M> {
-    transport: Timed<TransportProcessor>,
+    transport: TransportProcessor,
     clock: Timed<MidiClock>,
-    clips: Timed<ClipPlayerProcessor>,
+    clips: ClipPlayerProcessor,
     midi: M,
 }
 
 fn process(&mut self, frames: u32, budget_nanos: u64) {
     let midi = &mut self.midi;
-    let block = self.transport.run(budget_nanos, |transport| transport.process(frames));
-    self.clock.run(budget_nanos, |clock| clock.process(&block, midi));
-    self.clips.run(budget_nanos, |clips| clips.process(&block, midi));
+    let block = self.transport.timed(budget_nanos, |transport| transport.process(frames));
+    self.clock.timed(budget_nanos, |clock| clock.process(&block, midi));
+    self.clips.timed(budget_nanos, |clips| clips.process(&block, midi));
 }
 ```
+
+The list the engine reports is built as the chain is: each processor is added to it in the same line that puts it in place, so the report can't list something that doesn't run, or miss something that does.
+
+```rust,ignore
+// examples/daw-lite/apps/assembly/src/lib.rs
+let mut meters = Meters::new();
+meters.push(thread_meter);
+let audio = AudioThread {
+    transport: meters.add(transport_processor),
+    clock: meters.add(rt::timed(MidiClock::default())),
+    clips: meters.add(clip_processor),
+    midi,
+};
+meters.push(late_meter);
+```
+
+So adding a fourth processor is three edits, all in this one file: a field, a line in `process`, and a line here. Its name and its delay come from the processor itself.
 
 What each processor reports:
 
@@ -208,7 +237,7 @@ What each processor reports:
 | **Peak load** | the same for its single worst block | the average hides spikes, and one spike is a glitch |
 | **Mean, 99%, longest** | block times | the 99% and the longest are the ones that threaten the deadline |
 | **Over budget** | blocks that took longer than the block lasts | counted exactly. Each is audible |
-| **Latency** | how many frames it delays its output by | a look-ahead limiter says its look-ahead. The engine adds them up, and that total is what delay compensation shifts everything else by |
+| **Latency** | how many frames it delays its output by, as the processor declares it (`latency = ..` in the attribute, or `latency_frames()` on a hand-written one) | a look-ahead limiter says its look-ahead. The engine adds them up, and that total is what delay compensation shifts everything else by |
 
 And one that isn't a processor: **wake-up lateness**, how long after a block was due the thread actually started on it. Later than a whole block is an underrun: the device ran out of audio, whatever the processors did.
 
@@ -232,7 +261,7 @@ What can't be measured from here: time inside a plug-in that isn't ours is one n
 
 ## Getting the numbers out
 
-The reader is an ordinary value on the control side, so it goes wherever numbers go.
+A `Meter` is an ordinary value on the control side (`name()`, `latency_frames()`, `stats()`), so it goes wherever numbers go.
 
 **A route and a command.** daw-lite's engine serves the snapshot, and the CLI prints it:
 
@@ -286,7 +315,7 @@ pub fn report(processor: &'static str, now: &Snapshot, before: &Snapshot) {
 # let now = Snapshot { blocks: 1_875, p50_micros: 4, p99_micros: 32, max_micros: 180.5, over_budget: 0 };
 # let log = logged(|| {
 // On the control side, every ten seconds or so:
-//     let now = reader.snapshot();
+//     let now = meter.stats();
 report("audio", &now, &before);
 //     before = now;
 # });

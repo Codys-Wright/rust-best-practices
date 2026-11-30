@@ -53,6 +53,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33ca55ee147b1926dbea904f50fe4902494e97bc742205abbbf10c709e43815f"
 
 [[package]]
+name = "architect"
+version = "0.1.0"
+dependencies = [
+ "architect-macros",
+ "futures-core",
+ "rtrb",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "triple_buffer",
+]
+
+[[package]]
+name = "architect-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -163,10 +185,11 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "clip-player"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "midi",
+ "playback",
  "timeline",
  "transport",
- "triple_buffer",
 ]
 
 [[package]]
@@ -263,6 +286,7 @@ dependencies = [
 name = "docs-tests"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "backon",
  "clip-player",
  "eyre",
@@ -274,15 +298,16 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "osc-out",
+ "playback",
  "rand 0.9.5",
  "rosc",
- "rt-stats",
  "serde",
  "serde_json",
  "session",
  "thiserror 2.0.21",
  "timeline",
  "tokio",
+ "tokio-stream",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -1143,6 +1168,7 @@ version = "0.1.0"
 name = "midi-clock"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "midi",
  "transport",
 ]
@@ -1389,6 +1415,14 @@ name = "pin-project-lite"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+
+[[package]]
+name = "playback"
+version = "0.1.0"
+dependencies = [
+ "architect",
+ "timeline",
+]
 
 [[package]]
 name = "portable-atomic"
@@ -1681,13 +1715,6 @@ dependencies = [
  "byteorder",
  "nom",
  "time",
-]
-
-[[package]]
-name = "rt-stats"
-version = "0.1.0"
-dependencies = [
- "serde",
 ]
 
 [[package]]
@@ -2137,6 +2164,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-stream"
+version = "0.1.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "tokio-util"
+version = "0.7.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "futures-sink",
+ "pin-project-lite",
+ "tokio",
+]
+
+[[package]]
 name = "tower"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2275,6 +2327,7 @@ dependencies = [
 name = "transport"
 version = "0.1.0"
 dependencies = [
+ "architect",
  "schemars",
  "serde",
  "thiserror 2.0.21",
@@ -2284,11 +2337,10 @@ dependencies = [
 name = "transport-engine"
 version = "0.1.0"
 dependencies = [
- "rtrb",
+ "architect",
  "tokio",
- "tracing",
+ "tokio-stream",
  "transport",
- "triple_buffer",
 ]
 
 [[package]]

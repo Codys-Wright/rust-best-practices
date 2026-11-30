@@ -86,40 +86,34 @@ They don't say how any of it behaves on a phone, in a browser or under a real au
 
 ## Counting allocations
 
-"Doesn't allocate" is a yes-or-no claim, so it's a test, and it fails the build when it stops being true. The test swaps in an allocator that counts on the calling thread, then runs the code:
+"Doesn't allocate" is a yes-or-no claim, so it's a test, and it fails the build when it stops being true. One line installs an allocator that counts, and `assert_no_alloc` runs the code and fails if the calling thread allocated **or freed** anything:
 
 ```rust,ignore
 // examples/daw-lite/crates/transport-engine/tests/no_alloc.rs
-thread_local! { static ALLOCATIONS: Cell<usize> = const { Cell::new(0) }; }
-
-struct Counting;
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: Counting = Counting;
+architect::rt::count_allocations!();
 
 #[test]
 fn processing_allocates_nothing() {
     let (controller, mut processor) = transport(TransportState::new(120.0, 4.0), 48_000);
     controller.execute(Play).unwrap();
-
-    let before = ALLOCATIONS.with(Cell::get);
-    for _ in 0..2_000 {
-        processor.process(256);
-    }
-    assert_eq!(ALLOCATIONS.with(Cell::get) - before, 0);
+    // ...
+    let beats = architect::rt::assert_no_alloc(|| {
+        let mut beats = 0.0;
+        for n in 0..2_000 {
+            // ...
+            beats = processor.process(256).end_beats;
+        }
+        beats
+    });
+    assert_eq!(beats, 4.0, "it played to the end and stopped");
 }
 ```
 
-It counts per thread, so other tests running at the same time don't disturb it. Each such test is its own file in `tests/`, because a program has one global allocator.
+Three things about it:
+
+- **It counts per thread**, so other tests running at the same time don't disturb it, and a test can change things from a second thread while the first is measured.
+- **It can't pass by accident.** If the test file forgot `count_allocations!()`, nothing would be counting and "zero" would mean nothing. `assert_no_alloc` checks first that an allocation is noticed, and fails with a message saying which line to add.
+- **Each such test is its own file in `tests/`**, because a program has one global allocator.
 
 Use the benchmark's allocation column to explore, and a test like this to hold the line.
 
