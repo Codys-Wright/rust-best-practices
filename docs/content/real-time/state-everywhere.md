@@ -45,20 +45,21 @@ A new state is born on the audio thread, which can't wake other threads the usua
 ```text
 audio thread                       control side
 ────────────                       ────────────
-processor ──▶ lock-free queue ──▶ pump ──▶ watch channel ──▶ UI stream
-  (rtrb: never blocks)             (one small thread)        ├─▶ OSC sender
+processor ──▶ latest-value slot ──▶ pump ──▶ watch channel ──▶ UI stream
+  (a triple buffer: never blocks,    (one small thread)      ├─▶ OSC sender
+   never full)
                                                              └─▶ anything else
 ```
 
-- **`rtrb`** is the queue. It gets a value off the audio thread safely. It does *not* notify anyone: something has to look at it.
-- **The pump** is the one thing that looks. It sleeps until the processor unparks it (a wake-up that never blocks, sent only when something changed), then moves each state into a `watch` channel.
+- **A triple buffer** is the slot. The state is a value, and only the latest one matters, so the processor writes it into a slot that can't fill up: a state change can't be lost, however slow the reader is. (A queue is for commands, where each one counts. See [Playing the Shared Document](/real-time/following-the-document/).) The slot does *not* notify anyone: something has to look at it.
+- **The pump** is the one thing that looks. It sleeps until the processor unparks it (a wake-up that never blocks, sent only when something changed), then moves the latest state into a `watch` channel.
 - **`tokio::sync::watch`** holds the latest state and wakes every subscriber when it changes. This is where "reactive" comes from.
 
 ```rust,ignore
 // examples/daw-lite/crates/transport-engine/src/lib.rs: the pump, whole
-while !changes_out.is_abandoned() {
-    while let Ok(state) = changes_out.pop() {
-        state_in.send_replace(state);
+while !state_in.is_closed() {
+    if latest_out.updated() {
+        state_in.send_replace(*latest_out.read());
     }
     thread::park_timeout(Duration::from_millis(250));
 }
@@ -252,7 +253,7 @@ An action itself takes effect at the next block boundary: 5.3 ms at most with 25
 ## Rules
 
 - **A moving value is published as its model** (an anchor, a rate, a time), never as a stream of positions.
-- **State leaves the audio thread through a lock-free queue and one pump.** After the pump, it's `watch` for the latest state and `broadcast` for events that must each be seen.
+- **State leaves the audio thread through a latest-value slot and one pump.** Events that must each be seen leave through a lock-free queue. After the pump, it's `watch` for the latest state and `broadcast` for events.
 - **Nobody polls a model.** Subscribers wait on `changed()`.
 - **Measurements are read at the reader's own rate** from an atomic or a triple buffer.
 - **Sample-accurate output is a processor**, on the audio thread, fed by the block the transport produced.

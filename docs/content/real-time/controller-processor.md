@@ -117,7 +117,7 @@ Use the crates directly. There's nothing to wrap.
 
 ## A pair with commands: the transport
 
-daw-lite's transport takes actions in through a queue and sends each new state out through another (`examples/daw-lite/crates/transport-engine`):
+daw-lite's transport takes actions in through a queue (commands: each one counts) and sends its state out through a triple buffer (a value: only the latest counts) (`examples/daw-lite/crates/transport-engine`):
 
 ```rust
 use transport::{TransportAction, TransportState};
@@ -158,7 +158,8 @@ pub fn process(&mut self, frames: u32) -> Block {
     if self.state.ended_at(start) {
         self.state = self.state.apply(TransportAction::Stop, start).unwrap_or(self.state);
     }
-    if self.state != before && self.changes.push(self.state).is_ok() {
+    if self.state != before {
+        self.latest.write(self.state); // a swap: it can't be full, and it can't block
         self.pump.unpark(); // one wake-up, only when something changed
     }
 

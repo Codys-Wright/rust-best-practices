@@ -1,8 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ page.title }} · Rust Style Guide{% endblock title %}
+{% block path %}{{ page.permalink }}{% endblock path %}
 {% block content %}
 <article class="doc">
+    <p class="crumb" hidden></p>
     <h1>{{ page.title }}</h1>
     {{ page.content | safe }}
 </article>
+<nav class="pager" aria-label="Previous and next page" hidden></nav>
 {% endblock content %}

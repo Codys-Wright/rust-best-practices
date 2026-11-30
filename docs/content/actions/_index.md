@@ -117,12 +117,24 @@ The engine has exactly one way in. Every front end ends up here:
 /// Run an action. **Every** front end comes through here: the UI, the
 /// CLI, MCP, a control surface. The action is checked with the same
 /// rule the processor applies, traced, then queued for the next block.
+/// `Ok` means the processor will apply it.
 #[tracing::instrument(name = "action", skip(self), err)]
 pub fn execute(&self, action: TransportAction) -> Result<(), TransportError> {
-    self.state().apply(action, self.now())?;
-    self.actions.lock().expect("actions lock").push(action).map_err(|_| TransportError::Busy)
+    let now = self.now();
+    let mut sending = self.sending.lock().expect("sending lock");
+    // The same two steps the processor takes, with the same rules.
+    let mut expected = sending.expected;
+    if expected.ended_at(now) {
+        expected = expected.apply(TransportAction::Stop, now).unwrap_or(expected);
+    }
+    let next = expected.apply(action, now)?;
+    sending.actions.push(action).map_err(|_| TransportError::Busy)?;
+    sending.expected = next;
+    Ok(())
 }
 ```
+
+An action is checked against the state as it will be once everything already sent has been applied, not against the state subscribers last saw. Otherwise two Plays sent within one audio block would both pass, and the second caller would be told "done" for something that was then ignored.
 
 Because it's the only way in, anything it does covers every caller, with no way to bypass it: the check, the `tracing` span (one per action, with the action as a field, and the error if it's refused), and later undo and permissions.
 
@@ -132,8 +144,9 @@ use transport::{TransportAction, TransportError, TransportState};
 # fn main() {
 let (controller, _processor) = transport_engine::transport(TransportState::new(120.0, 64.0), 48_000);
 
+assert_eq!(controller.execute(TransportAction::Stop), Err(TransportError::NotPlaying)); // nothing is playing
 assert_eq!(controller.execute(TransportAction::Play), Ok(()));
-assert_eq!(controller.execute(TransportAction::Stop), Err(TransportError::NotPlaying)); // nothing has played yet
+assert_eq!(controller.execute(TransportAction::Play), Err(TransportError::AlreadyPlaying)); // even before the audio thread has run
 # }
 ```
 

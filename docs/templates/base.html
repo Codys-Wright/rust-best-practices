@@ -5,45 +5,103 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}Rust Style Guide{% endblock title %}</title>
     <meta name="description" content="{% block description %}How FastTrackStudios writes Rust: errors, services, state, real-time code and collaboration, one pattern per page{% endblock description %}">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,500;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+    <meta name="color-scheme" content="light dark">
+    <script>
+        // The chosen theme, before anything is drawn.
+        try {
+            var theme = localStorage.getItem("theme");
+            if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+        } catch (e) {}
+    </script>
     <link rel="stylesheet" href="/css/style.css">
 </head>
-<body>
+<body data-path="{% block path %}/{% endblock path %}">
     <a class="skip" href="#content">Skip to content</a>
-    <header class="masthead">
+    <header class="top">
+        <button class="icon-button menu-button" type="button" aria-label="Open the contents" aria-controls="sidebar" aria-expanded="false">
+            <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
         <a class="brand" href="/">
-            <span class="brand-mark" aria-hidden="true"></span>
+            <!-- Three clips on three tracks. -->
+            <svg class="brand-mark" viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">
+                <rect class="clip clip-a" x="1" y="2.5" width="12" height="4.5" rx="1.5"/>
+                <rect class="clip clip-b" x="7" y="8.75" width="14" height="4.5" rx="1.5"/>
+                <rect class="clip clip-c" x="3" y="15" width="9" height="4.5" rx="1.5"/>
+            </svg>
             <span class="brand-name">Rust Style Guide</span>
         </a>
         <div id="search" class="search"></div>
-        <nav class="masthead-links" aria-label="External">
-            <a href="https://github.com/Codys-Wright/rust-best-practices">Source</a>
-        </nav>
+        <div class="top-actions">
+            <button class="icon-button theme-button" type="button" aria-label="Switch between light and dark">
+                <svg class="sun" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.2v2M10 15.8v2M2.2 10h2M15.8 10h2M4.5 4.5l1.4 1.4M14.1 14.1l1.4 1.4M4.5 15.5l1.4-1.4M14.1 5.9l1.4-1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                <svg class="moon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M16.2 12.1A6.6 6.6 0 0 1 7.9 3.8a6.6 6.6 0 1 0 8.3 8.3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            </button>
+            <a class="source-link" href="https://github.com/Codys-Wright/rust-best-practices">Source</a>
+        </div>
     </header>
+    <div class="backdrop" hidden></div>
     <div class="shell">
-        <details class="sidebar" open>
-            <summary class="sidebar-toggle">Contents</summary>
+        <aside class="sidebar" id="sidebar" aria-label="Contents">
             <nav class="nav" aria-label="Documentation">
                 {% for sub in root.subsections %}
-                <details class="nav-group" data-section="{{ sub.permalink }}">
-                    <summary><a href="{{ sub.permalink }}">{{ sub.title }}</a></summary>
+                <div class="nav-group" data-section="{{ sub.permalink }}">
+                    <div class="nav-head">
+                        <a class="nav-section" href="{{ sub.permalink }}"><span class="chip" aria-hidden="true"></span>{{ sub.title }}</a>
+                        {% if sub.pages %}
+                        <button class="nav-toggle" type="button" aria-expanded="true" aria-label="Show or hide the pages in {{ sub.title }}">
+                            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
+                        {% endif %}
+                    </div>
                     {% if sub.pages %}
-                    <ul>
+                    <ul class="nav-pages">
                         {% for p in sub.pages %}
                         <li><a href="{{ p.permalink }}">{{ p.title }}</a></li>
                         {% endfor %}
                     </ul>
                     {% endif %}
-                </details>
+                </div>
                 {% endfor %}
             </nav>
-        </details>
+        </aside>
+        <script>
+            // Sidebar state, applied before the page is drawn: which sections
+            // are open, which page this is, and where the sidebar was scrolled to.
+            (function () {
+                var norm = function (p) { return p.replace(/\/?$/, "/"); };
+                var here = norm(location.pathname);
+                var saved = {};
+                try { saved = JSON.parse(localStorage.getItem("nav-open") || "{}"); } catch (e) {}
+                var groups = document.querySelectorAll(".nav-group");
+                for (var i = 0; i < groups.length; i++) {
+                    var group = groups[i], key = norm(group.dataset.section);
+                    var current = here.indexOf(key) === 0;
+                    var open = current || saved[key] === true;
+                    group.classList.toggle("closed", !open);
+                    group.classList.toggle("current-section", current);
+                    var toggle = group.querySelector(".nav-toggle");
+                    if (toggle) toggle.setAttribute("aria-expanded", String(open));
+                    var links = group.querySelectorAll("a");
+                    for (var j = 0; j < links.length; j++) {
+                        if (norm(new URL(links[j].href).pathname) === here) {
+                            links[j].classList.add("current");
+                            links[j].setAttribute("aria-current", "page");
+                        }
+                    }
+                }
+                var sidebar = document.getElementById("sidebar");
+                try { sidebar.scrollTop = Number(sessionStorage.getItem("nav-scroll") || 0); } catch (e) {}
+                var mark = sidebar.querySelector(".nav-pages a.current") || sidebar.querySelector("a.current");
+                if (mark) {
+                    var box = mark.getBoundingClientRect(), frame = sidebar.getBoundingClientRect();
+                    if (box.top < frame.top + 8 || box.bottom > frame.bottom - 8) mark.scrollIntoView({ block: "center" });
+                }
+            })();
+        </script>
         <main id="content" class="main">
             {% block content %}{% endblock content %}
         </main>
-        <aside class="outline" aria-label="On this page">
+        <aside class="outline" aria-label="On this page" hidden>
             <p class="outline-title">On this page</p>
             <ol class="outline-list"></ol>
         </aside>

@@ -1,15 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ section.title }} · Rust Style Guide{% endblock title %}
+{% block path %}{{ section.permalink }}{% endblock path %}
 {% block content %}
-<article class="doc">
-    <h1>{{ section.title }}</h1>
+<article class="doc section-index">
+    <h1><span class="chip" aria-hidden="true"></span>{{ section.title }}</h1>
     {{ section.content | safe }}
     {% if section.pages %}
-    <ol class="toc-cards">
+    <ol class="page-list">
         {% for p in section.pages %}
-        <li><a href="{{ p.permalink }}"><span class="toc-title">{{ p.title }}</span></a></li>
+        <li><a href="{{ p.permalink }}">{{ p.title }}</a></li>
         {% endfor %}
     </ol>
     {% endif %}
 </article>
+<nav class="pager" aria-label="Previous and next page" hidden></nav>
 {% endblock content %}

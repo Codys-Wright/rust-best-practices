@@ -186,11 +186,10 @@ In daw-lite a transport action runs in the engine, which may be another process 
 
 ```rust,ignore
 // examples/daw-lite/apps/server/src/main.rs
-Some(Frame::Action(action)) => {
-    if let Err(refused) = hub.transport.execute(action) {
-        let _ = reply.send(Frame::Refused(refused.to_string()).encode());
-    }
-}
+Some(Frame::Action(action)) => match self.transport.execute(action) {
+    Ok(()) => Vec::new(),
+    Err(refused) => vec![Frame::Refused(refused)], // the error itself, not its text
+},
 ```
 
 The error crosses as a value. `TransportError` derives `serde`, so it arrives as the same enum, and the screen can still place it and word it:
@@ -209,7 +208,22 @@ assert_eq!(arrived, refused);
 # }
 ```
 
-> daw-lite's `Frame::Refused` carries the error's text today, as the excerpt shows. That's the shortcut this page argues against, and it's on the list to change: the frame should carry the `TransportError`.
+On the screen, the two kinds of refusal (the engine's, and the local timeline's) are one small enum, turned into words only where it's drawn:
+
+```rust,ignore
+// examples/daw-lite/apps/ui/src/lib.rs
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+enum Refusal {
+    #[error("{0}")]
+    Timeline(#[from] TimelineError),
+    #[error("{0}")]
+    Transport(#[from] TransportError),
+}
+
+let mut refused = use_signal(|| None::<Refusal>);
+// ...
+Frame::Refused(why) => refused.set(Some((*why).into())),
+```
 
 Nothing has to be undone on the screen when an action is refused, because nothing was changed ahead of time. The transport on screen is a mirror of the engine's, and it only moves when the engine says so.
 
