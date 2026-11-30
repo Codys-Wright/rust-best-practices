@@ -354,13 +354,13 @@ pub fn App() -> Element {
                             for clip in clips.iter().filter(|c| person.selected.contains(&c.id)) {
                                 div {
                                     key: "ghost-{peer}-{clip.id.0}",
-                                    class: "ghost",
+                                    class: "ghost glide",
                                     style: "left: {placed(clip, person, length).1 / length * 100.0}%; top: {f64::from(placed(clip, person, length).0) * ROW + 4.0}px; width: {clip.length_beats / length * 100.0}%; border-color: {colour(person.hue, 55)}",
                                 }
                             }
                         }
                         if let Some(((r0, b0), (r1, b1))) = person.marquee {
-                            Marquee { key: "marquee-{peer}", corners: (r0, b0, r1, b1), length, hue: person.hue }
+                            Marquee { key: "marquee-{peer}", corners: (r0, b0, r1, b1), length, hue: person.hue, glide: true }
                         }
                         if let Some((rows, beats)) = person.cursor {
                             Pointer { key: "pointer-{peer}", rows, beats, length, razor: person.tool == Tool::Razor, name: person.name.clone(), hue: person.hue }
@@ -368,7 +368,8 @@ pub fn App() -> Element {
                     }
                     // Our own marquee, and our own razor line (the system draws our pointer).
                     if let Some(((r0, b0), (r1, b1))) = me.marquee {
-                        Marquee { corners: (r0, b0, r1, b1), length, hue: me.hue }
+                        // Ours follows the real pointer, so it doesn't glide.
+                        Marquee { corners: (r0, b0, r1, b1), length, hue: me.hue, glide: false }
                     }
                     if let (Tool::Razor, Some((rows, beats))) = (me.tool, me.cursor) {
                         div { class: "razor", style: "left: {beats / length * 100.0}%; top: {rows.floor() * ROW}px; background: {colour(me.hue, 60)}" }
@@ -378,7 +379,7 @@ pub fn App() -> Element {
                 // Time selections, over the ruler and every track.
                 for (peer, person) in others.iter() {
                     if let Some((from, to)) = person.time_selection {
-                        div { key: "time-{peer}", class: "time", style: "left: {from / length * 100.0}%; width: {(to - from) / length * 100.0}%; background: hsl({person.hue} 70% 55% / .16); border-color: {colour(person.hue, 55)}" }
+                        div { key: "time-{peer}", class: "time glide", style: "left: {from / length * 100.0}%; width: {(to - from) / length * 100.0}%; background: hsl({person.hue} 70% 55% / .16); border-color: {colour(person.hue, 55)}" }
                     }
                 }
                 if let Some((from, to)) = me.time_selection {
@@ -485,11 +486,11 @@ fn Pointer(rows: f64, beats: f64, length: f64, razor: bool, name: String, hue: u
 }
 
 #[component]
-fn Marquee(corners: (f64, f64, f64, f64), length: f64, hue: u16) -> Element {
+fn Marquee(corners: (f64, f64, f64, f64), length: f64, hue: u16, glide: bool) -> Element {
     let (r0, b0, r1, b1) = corners;
     rsx! {
         div {
-            class: "marquee",
+            class: if glide { "marquee glide" } else { "marquee" },
             style: "left: {b0.min(b1) / length * 100.0}%; top: {r0.min(r1) * ROW}px; width: {(b1 - b0).abs() / length * 100.0}%; height: {(r1 - r0).abs() * ROW}px; border-color: {colour(hue, 60)}; background: hsl({hue} 70% 55% / .12)",
         }
     }
@@ -535,7 +536,11 @@ h1 { font-size: 1.1rem; font-weight: 600; color: #7d8b98; margin: 0; }
 .clip { position: absolute; height: 36px; border-radius: 6px; background: #2d6f8e; border: 1px solid #4b9cc0; box-sizing: border-box; }
 .ghost { position: absolute; height: 36px; border-radius: 6px; border: 2px dashed; box-sizing: border-box; }
 .marquee { position: absolute; border: 1px dashed; box-sizing: border-box; }
-.glide { transition: left 70ms linear, top 70ms linear; }
+/* Everything drawn for another person moves the same way, from the same
+   update: pointer, marquee, drag ghosts, time selection. Same duration and
+   linear easing on every property, so a marquee's corner stays exactly under
+   its owner's pointer. */
+.glide { transition: left 60ms linear, top 60ms linear, width 60ms linear, height 60ms linear; }
 .pointer { position: absolute; width: 0; height: 0; }
 .pointer svg { position: absolute; left: -1px; top: -1px; }
 .pointer .tag { left: 13px; top: 15px; }
