@@ -1,0 +1,42 @@
+# daw-lite: every command you need. Run `just` to list them.
+# (From the repository root: `devenv shell`, then `cd examples/daw-lite`.)
+
+target := env("CARGO_TARGET_DIR", "target")
+
+default:
+    @just --list --unsorted
+
+# Every test (about 5 seconds once built)
+test:
+    cargo test
+
+# Lints, for native and for the browser, and the crate layout rules
+check:
+    cargo clippy --all-targets
+    cargo clippy -p web -p ui --target wasm32-unknown-unknown
+    cargo clippy -p desktop
+    cargo xtask layout
+
+# Build the browser UI (the engine serves it)
+web:
+    dx build --platform web --package web
+
+# Run the engine and serve the browser UI at http://localhost:8191
+engine: web
+    DAW_UI={{target}}/dx/web/debug/web/public cargo run -p server
+
+# Open the desktop app. It joins the running engine's session over iroh-gossip
+desktop:
+    cargo run -p desktop
+
+# How long audio blocks take, what's sounding, MIDI sent
+stats:
+    cargo run -q -p cli -- stats
+
+# Every action the engine accepts
+actions:
+    cargo run -q -p cli -- list
+
+# Run one action, e.g. `just do seek beats=8`
+do +action:
+    cargo run -q -p cli -- do {{action}}

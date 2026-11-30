@@ -9,4 +9,5 @@ description = "MIDI clock from the transport, placed on exact sample frames"
 kind = "library"
 
 [dependencies]
+midi.workspace = true
 transport.workspace = true

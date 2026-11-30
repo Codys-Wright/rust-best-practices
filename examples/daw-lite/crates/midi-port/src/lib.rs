@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use midi_clock::{MidiEvent, MidiOut};
+use midi::{MidiEvent, MidiOut};
 use rtrb::{Producer, RingBuffer};
 
 pub struct QueuedMidiOut {
@@ -47,7 +47,7 @@ pub fn open(name: &str) -> (QueuedMidiOut, Arc<AtomicU64>) {
             while !events.is_abandoned() {
                 while let Ok(event) = events.pop() {
                     if let Some(port) = &mut port {
-                        let _ = port.send(&[event.status]);
+                        let _ = port.send(event.bytes());
                     }
                     count.fetch_add(1, Ordering::Relaxed);
                 }
@@ -64,13 +64,13 @@ pub fn open(name: &str) -> (QueuedMidiOut, Arc<AtomicU64>) {
 #[cfg(unix)]
 fn connect(name: &str) -> Option<midir::MidiOutputConnection> {
     use midir::os::unix::VirtualOutput;
-    match midir::MidiOutput::new(name).map_err(|e| e.to_string()).and_then(|out| out.create_virtual("clock").map_err(|e| e.to_string())) {
+    match midir::MidiOutput::new(name).map_err(|e| e.to_string()).and_then(|out| out.create_virtual("out").map_err(|e| e.to_string())) {
         Ok(port) => {
             tracing::info!(name, "MIDI port open");
             Some(port)
         }
         Err(error) => {
-            tracing::warn!(%error, "no MIDI port; clock messages are counted only");
+            tracing::warn!(%error, "no MIDI port; messages are counted only");
             None
         }
     }

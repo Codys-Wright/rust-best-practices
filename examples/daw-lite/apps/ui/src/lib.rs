@@ -401,7 +401,7 @@ pub fn App() -> Element {
                     }
                 }
                 if let Some(mirror) = mirror() {
-                    Playhead { mirror }
+                    Playhead { mirror, clips: clips.clone() }
                 }
             }
 
@@ -581,9 +581,10 @@ fn TimeBand(span: Option<(f64, f64)>, length: f64, hue: u16, mine: bool) -> Elem
 }
 
 /// The only thing that re-renders every frame. It asks the transport model
-/// where the playhead is at the engine's current time.
+/// where the playhead is at the engine's current time, and lights the clips
+/// under it: the same rule the engine's clip player uses to sound them.
 #[component]
-fn Playhead(mirror: Mirror) -> Element {
+fn Playhead(mirror: Mirror, clips: Vec<Clip>) -> Element {
     let platform: Platform = use_context();
     let (now, next_frame) = (platform.now_micros, platform.next_frame);
     let mut frame = use_signal(now);
@@ -596,7 +597,19 @@ fn Playhead(mirror: Mirror) -> Element {
     let state = mirror.state;
     let beats = state.position_at((frame() + mirror.clock_offset) as Micros);
     let (bar, beat) = ((beats / BEATS_PER_BAR) as u32 + 1, (beats % BEATS_PER_BAR) as u32 + 1);
+    let length = state.length_beats;
+    let sounding = |clip: &Clip| state.playing && beats >= clip.start_beats && beats < clip.start_beats + clip.length_beats;
+    let shown = |clip: &Clip| if sounding(clip) { "block" } else { "none" };
     rsx! {
+        div { class: "pointers", style: "top: {RULER + 1.0}px",
+            for clip in clips.iter() {
+                div {
+                    key: "{clip.id.0}",
+                    class: "lit",
+                    style: "display: {shown(clip)}; left: {clip.start_beats / length * 100.0}%; top: {f64::from(clip.track) * ROW + 4.0}px; width: {clip.length_beats / length * 100.0}%",
+                }
+            }
+        }
         div { class: "playhead", style: "left: {beats / state.length_beats * 100.0}%; height: {RULER + ROW * f64::from(TRACKS)}px" }
         div { class: "position", "{bar}.{beat}" }
     }
@@ -619,6 +632,7 @@ h1 { font-size: 1.1rem; font-weight: 600; color: #7d8b98; margin: 0; }
 .tracks > * { pointer-events: none; }
 .line { position: absolute; left: 0; right: 0; border-top: 1px solid #222b34; }
 .clip { position: absolute; height: 36px; border-radius: 6px; background: #2d6f8e; border: 1px solid #4b9cc0; box-sizing: border-box; }
+.lit { position: absolute; height: 36px; border-radius: 6px; box-sizing: border-box; border: 1px solid #9fe8da; background: #4fc2ae55; box-shadow: 0 0 12px #4fc2ae99; }
 .ghost { position: absolute; height: 36px; border-radius: 6px; border: 2px dashed; box-sizing: border-box; }
 .marquee { position: absolute; border: 1px dashed; box-sizing: border-box; }
 /* Everything drawn for another person moves the same way, from the same

@@ -7,6 +7,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use midi::{MidiEvent, MidiOut};
 use transport::Block;
 
 pub const TICKS_PER_BEAT: f64 = 24.0;
@@ -14,19 +15,6 @@ pub const TICK: u8 = 0xF8;
 pub const START: u8 = 0xFA;
 pub const CONTINUE: u8 = 0xFB;
 pub const STOP: u8 = 0xFC;
-
-/// One MIDI real-time message, and the frame of the block it belongs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MidiEvent {
-    pub frame: u32,
-    pub status: u8,
-}
-
-/// Where the clock sends its messages. Called on the audio thread, so an
-/// implementation must not allocate, lock or block.
-pub trait MidiOut {
-    fn send(&mut self, event: MidiEvent);
-}
 
 #[derive(Debug, Default)]
 pub struct MidiClock {
@@ -41,7 +29,7 @@ impl MidiClock {
                 (true, false) => CONTINUE,
                 (false, _) => STOP,
             };
-            out.send(MidiEvent { frame: 0, status });
+            out.send(MidiEvent::realtime(0, status));
             self.was_playing = block.playing;
         }
         let (start, end) = (block.start_beats * TICKS_PER_BEAT, block.end_beats * TICKS_PER_BEAT);
@@ -56,7 +44,7 @@ impl MidiClock {
         while (tick as f64) < end {
             // Rounded to the nearest frame.
             let frame = ((tick as f64 - start) / (end - start) * f64::from(block.frames) + 0.5) as u32;
-            out.send(MidiEvent { frame: frame.min(block.frames - 1), status: TICK });
+            out.send(MidiEvent::realtime(frame.min(block.frames - 1), TICK));
             tick += 1;
         }
     }
@@ -68,12 +56,6 @@ mod tests {
     use super::*;
     use std::vec::Vec;
     use transport::{TransportAction, TransportState};
-
-    impl MidiOut for Vec<MidiEvent> {
-        fn send(&mut self, event: MidiEvent) {
-            self.push(event);
-        }
-    }
 
     const RATE: u64 = 48_000;
     const FRAMES: u32 = 256;
@@ -87,9 +69,9 @@ mod tests {
         for n in 0..blocks {
             let (from, to) = (n * u64::from(FRAMES), (n + 1) * u64::from(FRAMES));
             let block = Block { frames: FRAMES, playing: state.playing, start_beats: state.position_at(micros(from)), end_beats: state.position_at(micros(to)) };
-            let mut out = Vec::new();
-            clock.process(&block, &mut out);
-            sent.extend(out.into_iter().map(|e| (from + u64::from(e.frame), e.status)));
+            let mut out: Vec<MidiEvent> = Vec::new();
+            clock.process(&block, &mut |event| out.push(event));
+            sent.extend(out.into_iter().map(|e| (from + u64::from(e.frame), e.status())));
         }
         sent
     }
@@ -109,9 +91,9 @@ mod tests {
     fn a_tick_that_falls_just_short_of_a_frame_is_rounded_onto_it() {
         // 0.1 beats is 2.4000000000000004 ticks, which puts tick 1 at frame 999.9999999999998.
         let block = Block { frames: 2_400, playing: true, start_beats: 0.0, end_beats: 0.1 };
-        let mut out = Vec::new();
-        MidiClock::default().process(&block, &mut out);
-        let frames: Vec<u32> = out.iter().filter(|e| e.status == TICK).map(|e| e.frame).collect();
+        let mut out: Vec<MidiEvent> = Vec::new();
+        MidiClock::default().process(&block, &mut |event| out.push(event));
+        let frames: Vec<u32> = out.iter().filter(|e| e.status() == TICK).map(|e| e.frame).collect();
         assert_eq!(frames, [0, 1_000, 2_000]);
     }
 

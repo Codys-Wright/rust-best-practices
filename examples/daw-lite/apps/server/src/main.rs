@@ -3,13 +3,21 @@
 //!   POST /action    run a `TransportAction` (the body is the action as JSON)
 //!   GET  /state     the transport's state, pushed when it changes (SSE)
 //!   GET  /actions   the JSON Schema of every action
+//!   GET  /stats     measurements: how long audio blocks take, what's sounding
 //!   GET  /link      a WebSocket carrying session frames: the shared timeline,
 //!                   presence, the transport and transport actions
+//!   GET  /peer      an invite to the same session over iroh-gossip, for
+//!                   desktop apps
+//!
+//! Browsers reach the session through `/link`; native apps through gossip.
+//! The engine is in both, and passes frames from each to the other.
 //!
 //! Environment: DAW_BIND (127.0.0.1:8191), DAW_OSC (127.0.0.1:9000, or
-//! "off"), DAW_UI (the built web UI to serve at /).
+//! "off"), DAW_UI (the built web UI to serve at /), DAW_SESSION (daw-lite),
+//! DAW_REACH (internet; "local" contacts no outside server; "off" for no
+//! gossip at all).
 
-use std::{convert::Infallible, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}};
+use std::{convert::Infallible, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
 
 use axum::{
     Json, Router,
@@ -19,11 +27,12 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::{SinkExt, StreamExt};
+use gossip_link::{Link, Reach};
 use session::{Frame, Session};
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{Stream, wrappers::WatchStream};
 use transport::{TransportAction, TransportError, TransportState, Update};
-use assembly::TransportController;
+use assembly::{ClipPlayerController, TransportController};
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
@@ -41,8 +50,39 @@ async fn main() -> std::io::Result<()> {
         .route("/action", post(action))
         .route("/state", get(state))
         .route("/actions", get(|| async { Json(transport::action_schema()) }))
-        .with_state(engine.transport.clone())
-        .merge(Router::new().route("/link", get(link)).with_state(Hub::new(engine.transport)));
+        .with_state(engine.transport.clone());
+    let (audio, clips, midi_sent) = (engine.audio, engine.clips.clone(), engine.midi_sent);
+    app = app.route(
+        "/stats",
+        get(move || {
+            let stats = serde_json::json!({
+                "audio_blocks": audio.snapshot(),
+                "clips_sounding": clips.sounding(),
+                "midi_messages": midi_sent.load(Ordering::Relaxed),
+            });
+            async move { Json(stats) }
+        }),
+    );
+    let hub = Hub::new(engine.transport, engine.clips);
+
+    // Native apps join over gossip. The engine starts the session there.
+    let reach = match var("DAW_REACH", "internet").as_str() {
+        "off" => None,
+        "local" => Some(Reach::Local),
+        _ => Some(Reach::Internet),
+    };
+    if let Some(reach) = reach {
+        match gossip_link::join(&var("DAW_SESSION", "daw-lite"), &[], reach).await {
+            Ok(link) => {
+                let invite = link.invite.clone();
+                app = app.route("/peer", get(move || async move { invite }));
+                tokio::spawn(serve_gossip(link, hub.clone()));
+                tracing::info!(?reach, "gossip session started");
+            }
+            Err(error) => tracing::error!(%error, "no gossip: desktop apps can't join"),
+        }
+    }
+    app = app.merge(Router::new().route("/link", get(link)).with_state(hub));
     if let Ok(ui) = std::env::var("DAW_UI") {
         app = app.fallback_service(tower_http::services::ServeDir::new(ui));
     }
@@ -80,12 +120,96 @@ struct Hub {
     /// Frames to pass on, with the connection they came from.
     relay: broadcast::Sender<(u64, Vec<u8>)>,
     transport: TransportController,
+    /// The audio thread's clip player, which follows the timeline.
+    clips: ClipPlayerController,
     connections: Arc<AtomicU64>,
 }
 
 impl Hub {
-    fn new(transport: TransportController) -> Self {
-        Self { session: Arc::new(Mutex::new(Session::new(1, "engine"))), relay: broadcast::channel(1024).0, transport, connections: Arc::default() }
+    fn new(transport: TransportController, clips: ClipPlayerController) -> Self {
+        Self { session: Arc::new(Mutex::new(Session::new(1, "engine"))), relay: broadcast::channel(1024).0, transport, clips, connections: Arc::default() }
+    }
+}
+
+impl Hub {
+    /// Take in one frame from a participant. Returns what to send back to
+    /// whoever sent it. Browsers and gossip peers both come through here.
+    fn take_in(&self, from: u64, bytes: &[u8]) -> Vec<Frame> {
+        match Frame::decode(bytes) {
+            // Transport actions go through the same `execute` as every other front end.
+            Some(Frame::Action(action)) => match self.transport.execute(action) {
+                Ok(()) => Vec::new(),
+                Err(refused) => vec![Frame::Refused(refused.to_string())],
+            },
+            // Document changes: keep a copy, have the audio thread play the
+            // result, and pass them on.
+            Some(frame @ Frame::Doc(_)) => {
+                let mut session = self.session.lock().expect("session");
+                session.receive([frame]);
+                self.clips.follow(&session.timeline());
+                let _ = self.relay.send((from, bytes.to_vec()));
+                Vec::new()
+            }
+            // "Here is what I have": answer with what they lack, and the
+            // transport as it is now, so a newcomer has everything at once.
+            Some(frame @ Frame::Version(_)) => {
+                let mut answer = self.session.lock().expect("session").receive([frame]);
+                answer.push(self.transport_frame());
+                answer
+            }
+            // Presence is only passed on. The engine keeps none.
+            Some(Frame::Presence(_)) => {
+                let _ = self.relay.send((from, bytes.to_vec()));
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn transport_frame(&self) -> Frame {
+        Frame::Transport(Update { state: self.transport.state(), now: self.transport.now() })
+    }
+}
+
+/// The gossip side counts as one participant when passing frames on.
+const GOSSIP: u64 = u64::MAX;
+
+/// Join the hub to the gossip session: frames from browsers go out to the
+/// native apps, and theirs come in to the browsers.
+async fn serve_gossip(link: Link, hub: Hub) {
+    let Link { send, mut incoming, .. } = link;
+    let say = |frame: Frame| {
+        let _ = send.unbounded_send(frame.encode());
+    };
+    let (mut others, mut transport) = (hub.relay.subscribe(), hub.transport.subscribe());
+    let mut repair = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            arrived = incoming.next() => {
+                let Some(bytes) = arrived else { break };
+                for answer in hub.take_in(GOSSIP, &bytes) {
+                    // An answer here goes to everyone on gossip, so a refusal
+                    // would show on every desktop. The app that asked already
+                    // disables what the engine would refuse.
+                    if !matches!(answer, Frame::Refused(_)) {
+                        say(answer);
+                    }
+                }
+            }
+            Ok((from, bytes)) = others.recv() => if from != GOSSIP {
+                let _ = send.unbounded_send(bytes);
+            },
+            Ok(()) = transport.changed() => {
+                transport.borrow_and_update();
+                say(hub.transport_frame());
+            }
+            // Gossip can lose a message. Saying what we have, now and then,
+            // lets anyone who has more send it, and anyone with less ask.
+            _ = repair.tick() => {
+                let version = hub.session.lock().expect("session").version();
+                say(version);
+            }
+        }
     }
 }
 
@@ -100,7 +224,7 @@ async fn serve_link(socket: WebSocket, hub: Hub) {
 
     // A newcomer gets the whole timeline and the transport straight away.
     let _ = reply.send(hub.session.lock().expect("session").snapshot().encode());
-    let _ = reply.send(Frame::Transport(Update { state: hub.transport.state(), now: hub.transport.now() }).encode());
+    let _ = reply.send(hub.transport_frame().encode());
 
     // Everything this connection should hear: replies to it, frames from
     // the others, and the transport whenever it changes.
@@ -121,28 +245,8 @@ async fn serve_link(socket: WebSocket, hub: Hub) {
 
     while let Some(Ok(message)) = incoming.next().await {
         let Message::Binary(bytes) = message else { continue };
-        match Frame::decode(&bytes) {
-            // Transport actions go through the same `execute` as every other front end.
-            Some(Frame::Action(action)) => {
-                if let Err(refused) = hub.transport.execute(action) {
-                    let _ = reply.send(Frame::Refused(refused.to_string()).encode());
-                }
-            }
-            // Document changes: keep a copy, pass them on. A version: answer it.
-            Some(frame @ (Frame::Doc(_) | Frame::Version(_))) => {
-                let pass_on = matches!(frame, Frame::Doc(_));
-                for answer in hub.session.lock().expect("session").receive([frame]) {
-                    let _ = reply.send(answer.encode());
-                }
-                if pass_on {
-                    let _ = hub.relay.send((me, bytes.to_vec()));
-                }
-            }
-            // Presence is only passed on. The engine keeps none.
-            Some(Frame::Presence(_)) => {
-                let _ = hub.relay.send((me, bytes.to_vec()));
-            }
-            _ => {}
+        for answer in hub.take_in(me, &bytes) {
+            let _ = reply.send(answer.encode());
         }
     }
     writer.abort();

@@ -1,0 +1,21 @@
+[package]
+name = "desktop"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The session screen as a desktop app, connected to the session over iroh-gossip"
+
+[package.metadata.style]
+kind = "app"
+
+[[bin]]
+name = "daw-desktop"
+path = "src/main.rs"
+
+[dependencies]
+ui.workspace = true
+gossip-link.workspace = true
+dioxus = { workspace = true, features = ["lib", "launch", "desktop"] }
+futures-channel.workspace = true
+tokio.workspace = true
+ureq.workspace = true

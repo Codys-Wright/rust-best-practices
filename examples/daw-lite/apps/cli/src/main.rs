@@ -4,6 +4,7 @@
 //!   daw do seek beats=8          run an action
 //!   daw mcp                      an MCP server on stdin/stdout (tools = actions)
 //!   daw osc [port]               print the OSC the engine sends (default 9000)
+//!   daw stats                    the engine's measurements (audio block times)
 //!
 //! Nothing here knows what the actions are. The list comes from the
 //! engine's schema, and running one posts JSON to the same `/action` the UI
@@ -79,7 +80,16 @@ fn main() -> Result<(), String> {
         Some("do") if args.len() >= 2 => run(&action(&args[1], &args[2..])),
         Some("mcp") => mcp(),
         Some("osc") => osc(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(9000)),
-        _ => Err("usage: daw list | do <action> [field=value…] | mcp | osc [port]".into()),
+        Some("stats") => {
+            let stats: Value = ureq::get(&format!("{}/stats", engine())).call().map_err(|e| format!("the engine is unreachable: {e}"))?.into_json().map_err(|e| e.to_string())?;
+            let audio = &stats["audio_blocks"];
+            println!("audio blocks   {} processed, {} over budget", audio["blocks"], audio["over_budget"]);
+            println!("block time     mean {:.1} µs, half under {} µs, 99% under {} µs, longest {:.0} µs", audio["mean_micros"].as_f64().unwrap_or(0.0), audio["p50_micros"], audio["p99_micros"], audio["max_micros"].as_f64().unwrap_or(0.0));
+            println!("clips sounding {}", stats["clips_sounding"]);
+            println!("midi messages  {}", stats["midi_messages"]);
+            Ok(())
+        }
+        _ => Err("usage: daw list | do <action> [field=value…] | mcp | osc [port] | stats".into()),
     }
 }
 

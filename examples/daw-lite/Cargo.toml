@@ -5,14 +5,17 @@
 resolver = "3"
 members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
-    "crates/timeline", "crates/timeline-doc",
-    "apps/assembly", "apps/session", "apps/server", "apps/cli", "apps/ui", "apps/web",
+    "crates/timeline", "crates/timeline-doc", "crates/gossip-link",
+    "crates/midi", "crates/clip-player", "crates/rt-stats",
+    "apps/assembly", "apps/session", "apps/server", "apps/cli", "apps/ui", "apps/web", "apps/desktop",
     "xtask",
 ]
-# The web app builds for wasm only (`dx build --platform web --package web`).
+# The web app builds for wasm only (`dx build --platform web --package web`),
+# and the desktop app needs the system's webview (`cargo run -p desktop`).
 default-members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
-    "crates/timeline", "crates/timeline-doc",
+    "crates/timeline", "crates/timeline-doc", "crates/gossip-link",
+    "crates/midi", "crates/clip-player", "crates/rt-stats",
     "apps/assembly", "apps/session", "apps/server", "apps/cli",
     "xtask",
 ]
@@ -36,6 +39,10 @@ midi-port = { path = "crates/midi-port" }
 assembly = { path = "apps/assembly" }
 session = { path = "apps/session" }
 ui = { path = "apps/ui" }
+gossip-link = { path = "crates/gossip-link" }
+midi = { path = "crates/midi" }
+clip-player = { path = "crates/clip-player" }
+rt-stats = { path = "crates/rt-stats" }
 
 # Contracts are no_std: these build without std.
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }

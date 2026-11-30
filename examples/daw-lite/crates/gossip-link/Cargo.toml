@@ -1,0 +1,24 @@
+[package]
+name = "gossip-link"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Carries session frames between native peers over iroh-gossip"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+iroh.workspace = true
+iroh-gossip.workspace = true
+blake3 = "1"
+bytes = "1"
+futures-channel.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

@@ -3,7 +3,7 @@ name = "assembly"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "Builds the engine: the audio thread, the transport, and the OSC and MIDI outputs"
+description = "Builds the engine: the audio thread, the transport, the clip player, and the OSC and MIDI outputs"
 
 [package.metadata.style]
 kind = "assembly"
@@ -11,7 +11,10 @@ kind = "assembly"
 [dependencies]
 transport.workspace = true
 transport-engine.workspace = true
+midi.workspace = true
 midi-clock.workspace = true
+clip-player.workspace = true
+rt-stats.workspace = true
 midi-port.workspace = true
 osc-out.workspace = true
 tokio.workspace = true

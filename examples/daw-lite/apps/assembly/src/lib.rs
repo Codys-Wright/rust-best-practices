@@ -1,6 +1,7 @@
-//! The one place that names implementations. It builds the transport pair,
-//! puts the processor on the audio thread with the MIDI clock behind it,
-//! and starts the outputs that subscribe to the controller.
+//! The one place that names implementations. It builds the pairs
+//! (transport, clip player), puts their processors on the audio thread in
+//! order, times every block, and starts the outputs that subscribe to the
+//! controllers.
 
 use std::{
     net::SocketAddr,
@@ -9,11 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use midi_clock::{MidiClock, MidiOut};
+use clip_player::ClipPlayerProcessor;
+use midi::MidiOut;
+use midi_clock::MidiClock;
 use transport::TransportState;
 use transport_engine::TransportProcessor;
 
-/// The handle the apps hold.
+/// The handles the apps hold.
+pub use clip_player::ClipPlayerController;
 pub use transport_engine::TransportController;
 
 pub struct Config {
@@ -27,7 +31,11 @@ pub struct Config {
 /// What the rest of the app holds.
 pub struct Engine {
     pub transport: TransportController,
-    /// MIDI clock messages written so far.
+    /// Plays the timeline. Tell it whenever the document changes.
+    pub clips: ClipPlayerController,
+    /// Measurement: how long the audio thread's blocks take.
+    pub audio: rt_stats::Reader,
+    /// MIDI messages written so far.
     pub midi_sent: Arc<AtomicU64>,
 }
 
@@ -36,6 +44,7 @@ pub struct Engine {
 struct AudioThread<M> {
     transport: TransportProcessor,
     clock: MidiClock,
+    clips: ClipPlayerProcessor,
     midi: M,
 }
 
@@ -43,6 +52,7 @@ impl<M: MidiOut> AudioThread<M> {
     fn process(&mut self, frames: u32) {
         let block = self.transport.process(frames);
         self.clock.process(&block, &mut self.midi);
+        self.clips.process(&block, &mut self.midi);
     }
 }
 
@@ -51,25 +61,35 @@ pub fn start(config: Config) -> Engine {
     let (transport, processor) = transport_engine::transport(config.song, config.sample_rate);
     let (midi, midi_sent) = midi_port::open("daw-lite");
 
-    let audio = AudioThread { transport: processor, clock: MidiClock::default(), midi };
+    let (clips, clip_processor) = clip_player::clip_player();
+    let (recorder, audio_stats) = rt_stats::block_stats();
+
+    let audio = AudioThread { transport: processor, clock: MidiClock::default(), clips: clip_processor, midi };
     thread::Builder::new()
         .name("audio".into())
-        .spawn(move || run_device(audio, config.sample_rate, config.block_frames))
+        .spawn(move || run_device(audio, recorder, config.sample_rate, config.block_frames))
         .expect("start the audio thread");
 
     if let Some(target) = config.osc_target {
         tokio::spawn(osc_out::run(transport.subscribe(), target));
     }
-    Engine { transport, midi_sent }
+    Engine { transport, clips, audio: audio_stats, midi_sent }
 }
 
 /// Stands in for an audio device: calls `process` once per block, on time.
 /// With a real device, its callback makes this call instead.
-fn run_device<M: MidiOut>(mut audio: AudioThread<M>, sample_rate: u32, frames: u32) {
+///
+/// Every block is timed against its budget (the block's own length: 256
+/// frames at 48 kHz must finish within 5.3 ms). Reading the clock isn't a
+/// system call, and recording is a few atomic adds.
+fn run_device<M: MidiOut>(mut audio: AudioThread<M>, stats: rt_stats::Recorder, sample_rate: u32, frames: u32) {
+    let budget_nanos = u64::from(frames) * 1_000_000_000 / u64::from(sample_rate);
     let started = Instant::now();
     let mut blocks = 0u64;
     loop {
+        let began = Instant::now();
         audio.process(frames);
+        stats.record(began.elapsed().as_nanos() as u64, budget_nanos);
         blocks += 1;
         let due = started + Duration::from_micros(blocks * u64::from(frames) * 1_000_000 / u64::from(sample_rate));
         thread::sleep(due.saturating_duration_since(Instant::now()));

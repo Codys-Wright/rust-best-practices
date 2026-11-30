@@ -9,7 +9,7 @@ description = "A real-time-safe MIDI output: a queue on the audio thread, a writ
 kind = "impl"
 
 [dependencies]
-midi-clock.workspace = true
+midi.workspace = true
 rtrb.workspace = true
 midir.workspace = true
 tracing.workspace = true

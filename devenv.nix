@@ -25,6 +25,8 @@ in
     pkgs.xdotool
     pkgs.glib
     pkgs.glib-networking
+    pkgs.openssl # dioxus-desktop links it (through native-tls)
+    pkgs.pkg-config
   ];
 
   # Builds go to the dev drive, not the main disk (fleet project-drives rule).
