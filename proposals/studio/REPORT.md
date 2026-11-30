@@ -31,7 +31,7 @@ The skeleton's first pieces are verified and merged: the workspace with its layo
 | Port: music into `features/music/` and `apps/kf`, `apps/keyflow-lsp` | **moved, verified, merged into `rewrite` (`3680305`)**. Not a parity row closed: see below | I ran `just ci` at the branch head: exit 0; 2,664 tests passed, 0 failed, 75 ignored (every one ignored in the old code too); layout passes after the merge |
 | Port: dsp algorithms (`dsp-core` and the effect families) into `features/dsp/`, as libraries, with the deleted tests restored | in progress (1 worker, thebattleship) | not verified |
 | Port: lighting libraries into `features/lighting/` | in progress (1 worker, airlock) | not verified |
-| Reference baseline: the deleted dsp golden tests restored and run against the old code | in progress (1 worker, airlock) | not verified |
+| Reference baseline: the deleted dsp golden tests restored and run against the old code | **done on airlock (macOS); reported, not re-run by me** | Worker's run: all 50 restored golden tests pass at `6985ad98f`, bit for bit; all 206 golden files are read; 240 dsp tests pass. Branch `ref/dsp-goldens` on Studio (old code plus the restored tests), write-up `parity/dsp-reference-baseline.md`. The dsp port on thebattleship runs the same goldens on Linux, which is the independent check |
 | 2 to 10 | not started (music, part of step 8, is being moved early because it needs nothing from the skeleton) | |
 
 ## Parity
@@ -176,7 +176,6 @@ All reversible.
 - **Rig songs and setlists**: rig data, or the shell's? Default tonight: undecided, nothing built on it.
 - **Kontakt references**: the Kontakt null rows need you at voyager (REAPER and Kontakt), and a pass threshold. They can't close unattended.
 - **Corpora outside git**: Finale and MusicXML inputs and the engraver's commercial corpus aren't in the repository, so those rows have no check until real files are committed.
-- **Goldens that no longer match.** If restored golden tests fail against today's old code, they are listed, not re-recorded. Re-recording is your call.
 
 ## Added to the style guide tonight
 
