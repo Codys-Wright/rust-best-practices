@@ -1,7 +1,8 @@
 //! What every participant in a session holds, whatever it runs on: a
 //! browser tab, a desktop app, the engine.
 //!
-//! - the **Document**: the shared timeline, in a `TimelineDoc`;
+//! - the **Document**: the shared timeline, whatever keeps it (the contract's
+//!   `SharedTimeline`; the real one is chosen by an assembly);
 //! - **Presence**: where each person's pointer is, what they've selected,
 //!   what they're dragging;
 //! - [`Frame`]: the messages participants exchange. A frame is bytes, so it
@@ -12,8 +13,7 @@
 use loro::{LoroValue, awareness::EphemeralStore};
 use serde::{Deserialize, Serialize};
 use telemetry::metric;
-use timeline::{ClipId, Timeline, TimelineAction, TimelineError};
-use timeline_doc::TimelineDoc;
+use timeline::{ClipId, SharedTimeline, Timeline, TimelineAction, TimelineError};
 use transport::{TransportAction, TransportError, Update};
 
 /// Presence entries expire if their owner goes quiet for this long.
@@ -180,14 +180,15 @@ impl Presence {
 /// turns it into a frame.
 pub struct Session {
     peer: u64,
-    doc: TimelineDoc,
+    doc: Box<dyn SharedTimeline + Send>,
     presence: EphemeralStore,
 }
 
 impl Session {
+    /// A participant holding `timeline`, their copy of the shared timeline.
     /// `peer` must be different for every participant.
-    pub fn new(peer: u64) -> Self {
-        Self { peer, doc: TimelineDoc::new(peer), presence: EphemeralStore::new(PRESENCE_TIMEOUT_MS) }
+    pub fn new(peer: u64, timeline: Box<dyn SharedTimeline + Send>) -> Self {
+        Self { peer, doc: timeline, presence: EphemeralStore::new(PRESENCE_TIMEOUT_MS) }
     }
 
     pub fn peer(&self) -> u64 {
@@ -202,7 +203,7 @@ impl Session {
 
     /// Run an action on our own copy, at once. The frame is for everyone else.
     pub fn execute(&mut self, action: TimelineAction) -> Result<Frame, TimelineError> {
-        self.doc.execute(action).map(Frame::Doc)
+        self.execute_all(&[action])
     }
 
     /// Run several actions as one step: one change to send, one undo.
@@ -217,13 +218,13 @@ impl Session {
 
     /// Everything we have, for someone who has nothing.
     pub fn snapshot(&self) -> Frame {
-        Frame::Doc(self.doc.changes_since(&Default::default()))
+        Frame::Doc(self.doc.everything())
     }
 
     /// "Here is what I have." Sent now and then, so anyone who's missing
     /// something, or has something we lack, finds out.
     pub fn version(&self) -> Frame {
-        Frame::Version(self.doc.version().encode())
+        Frame::Version(self.doc.version())
     }
 
     // ── presence ─────────────────────────────────────────────────────────
@@ -268,15 +269,8 @@ impl Session {
                     // Bytes that aren't presence are dropped.
                     let _ = self.presence.apply(&bytes);
                 }
-                Frame::Version(bytes) => {
-                    if let Ok(theirs) = loro::VersionVector::decode(&bytes) {
-                        let missing = self.doc.changes_since(&theirs);
-                        // Only answer if we really have something they lack.
-                        if self.doc.version().partial_cmp(&theirs).is_none_or(|order| order.is_gt()) {
-                            replies.push(Frame::Doc(missing));
-                        }
-                    }
-                }
+                // Only answered if we really have something they lack.
+                Frame::Version(theirs) => replies.extend(self.doc.missing_from(&theirs).map(Frame::Doc)),
                 // These are between a screen and the engine. They mean
                 // nothing to the document or to presence.
                 Frame::Transport(_) | Frame::Action(_) | Frame::Refused(_) | Frame::Perf(_) => {}
@@ -296,6 +290,11 @@ impl Session {
 mod tests {
     use super::*;
     use timeline::Clip;
+    use timeline_fake::FakeTimeline;
+
+    fn session(peer: u64) -> Session {
+        Session::new(peer, Box::new(FakeTimeline::new(peer)))
+    }
 
     fn clip(id: u64, track: u32, start: f64) -> Clip {
         Clip { id: ClipId(id), track, start_beats: start, length_beats: 4.0 }
@@ -308,7 +307,7 @@ mod tests {
 
     #[test]
     fn two_people_see_each_others_edits() {
-        let (mut cody, mut carter) = (Session::new(1), Session::new(2));
+        let (mut cody, mut carter) = (session(1), session(2));
         let added = cody.execute(TimelineAction::AddClip { clip: clip(1, 0, 0.0) }).unwrap();
         deliver(&mut carter, [added]);
         let moved = carter.execute(TimelineAction::MoveClip { id: ClipId(1), track: 2, start_beats: 8.0 }).unwrap();
@@ -319,7 +318,7 @@ mod tests {
 
     #[test]
     fn presence_travels_and_never_touches_the_document() {
-        let (cody, mut carter) = (Session::new(1), Session::new(2));
+        let (cody, mut carter) = (session(1), session(2));
         let mut me = Presence::new(1, "Cody");
         me.selected = vec![ClipId(1)];
         me.dragging = Some(Drag { tracks: 3, beats: 12.0 });
@@ -335,7 +334,7 @@ mod tests {
 
     #[test]
     fn a_newcomer_catches_up_from_a_version_exchange() {
-        let (mut old, mut new) = (Session::new(1), Session::new(2));
+        let (mut old, mut new) = (session(1), session(2));
         old.execute(TimelineAction::AddClip { clip: clip(1, 0, 0.0) }).unwrap();
         old.execute(TimelineAction::AddClip { clip: clip(2, 1, 4.0) }).unwrap();
 

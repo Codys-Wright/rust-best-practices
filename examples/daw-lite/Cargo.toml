@@ -5,18 +5,18 @@
 resolver = "3"
 members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
-    "crates/timeline", "crates/timeline-doc", "crates/gossip-link",
+    "crates/timeline", "crates/timeline-doc", "crates/timeline-fake", "crates/gossip-link",
     "crates/midi", "crates/clip-player", "crates/playback", "crates/telemetry",
-    "apps/assembly", "apps/session", "apps/server", "apps/cli", "apps/ui", "apps/web", "apps/desktop",
+    "apps/assembly", "apps/session", "apps/session-assembly", "apps/server", "apps/cli", "apps/ui", "apps/web", "apps/desktop",
     "xtask",
 ]
 # The web app builds for wasm only (`dx build --platform web --package web`),
 # and the desktop app needs the system's webview (`cargo run -p desktop`).
 default-members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
-    "crates/timeline", "crates/timeline-doc", "crates/gossip-link",
+    "crates/timeline", "crates/timeline-doc", "crates/timeline-fake", "crates/gossip-link",
     "crates/midi", "crates/clip-player", "crates/playback", "crates/telemetry",
-    "apps/assembly", "apps/session", "apps/server", "apps/cli",
+    "apps/assembly", "apps/session", "apps/session-assembly", "apps/server", "apps/cli",
     "xtask",
 ]
 
@@ -39,6 +39,8 @@ osc-out = { path = "crates/osc-out" }
 midi-port = { path = "crates/midi-port" }
 assembly = { path = "apps/assembly" }
 session = { path = "apps/session" }
+session-assembly = { path = "apps/session-assembly" }
+timeline-fake = { path = "crates/timeline-fake" }
 ui = { path = "apps/ui" }
 gossip-link = { path = "crates/gossip-link" }
 midi = { path = "crates/midi" }

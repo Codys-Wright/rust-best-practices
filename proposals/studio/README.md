@@ -182,10 +182,13 @@ And one that isn't about crates: **two binaries.** The engine and the screens ar
 
 The graph today didn't get wide on purpose. It got wide one reasonable-looking dependency at a time, so the rules have to be checked by a machine:
 
-- **`cargo xtask layout`** fails the build on an edge the table doesn't allow, and on an implementation with a user that isn't an assembly. (Built for daw-lite; this plan's `build.py` runs the same rules on the plan.)
-- **A budget test**: no implementation may recompile more than three crates, and a contract's count can only go up in a PR that says why.
+All of these are one tool, `tools/layout` in this repository, which any workspace's xtask calls. It's built, tested, and running on daw-lite:
+
+- **Edges.** `cargo xtask layout` fails on an edge the table doesn't allow, and on an implementation with a user that isn't an assembly. (`build.py` runs the same table on the plan.)
+- **The budget.** How many crates each crate recompiles is recorded in `layout-budget.txt`. A number that goes up fails the check until someone records it on purpose, so a contract can't get wider without the change showing in a diff.
 - **No re-exports of another workspace crate.** That's what a facade is made of.
 - **No process-wide instance** (`daw::get()`). A crate is handed what it needs (`#[derive(Deps)]`), so its manifest shows what it uses.
+- **Folders.** With `folders = "features"`, a crate must be in `foundation/<crate>`, `features/<area>/<feature>/<crate>` or `apps/<crate>`, by its kind.
 - **`cargo xtask new <kind> <name>`**, so the right kind of crate is the easy one to make.
 
 ## Where today's code goes
@@ -246,6 +249,21 @@ Each step ends with something that runs and a number to check. The old Studio ke
 Steps 0 to 4 are the skeleton and should be done in order, by few hands. After step 4 the pattern for everything else exists, and steps 5 to 10 can run side by side: they touch different folders and none of them edits the skeleton.
 
 Studio is usable as a DAW after step 7.
+
+## Where this layout is weak
+
+Being straight about it, so none of these is a surprise later:
+
+1. **The contracts are the price.** `time` recompiles 73 crates, `track` 42, `item` 31, `processor` 27. Implementations are cheap to change and contracts are not, and that's the trade this whole design makes. It bites hardest at the start, while the contracts are still being worked out. So steps 0 to 4 are done with few crates and few hands, and the fan-out comes after the contracts have stopped moving.
+2. **The typed-port processor graph is unproven.** daw-lite has a fixed chain with one kind of output (MIDI). Audio, MIDI, DMX and video flowing through one graph of `dyn` processors, with delay compensation, is the biggest piece here that nobody has built yet. It should be the first spike, before anything is built on it.
+3. **Open item kinds trade a compile error for a run-time one.** Because `item` doesn't list its kinds, forgetting to register a kind's player or lane compiles fine and fails when a project uses it. A test in each assembly has to check that every kind has all its parts.
+4. **The assemblies are where everyone meets.** `studio-engine` names 40 implementations. Every new feature edits it, and it recompiles on every implementation edit by design. If it holds generic code, all the code generation lands there and it gets slow. Keep it to construction and registration, behind `dyn`, and split it by area when it's unpleasant.
+5. **Linking is the floor.** An edit that recompiles three crates still relinks a binary with everything in it. Two binaries, a fast linker and split debug info are the answer, and loading processors at run time is the escape hatch if that's not enough.
+6. **About 200 crates.** Each one costs a manifest, a little fixed compile time, and attention. The generator and the check make that bearable, not free.
+7. **`architect` is depended on by every contract.** A change to it, or to its macros, recompiles everything. It has to be pinned by tag and treated like `foundation`.
+8. **Documents change shape.** Every kind stores itself in the shared document, and nothing here says how an old project opens after a kind's stored shape changes. That needs a rule (versioned kinds, migrate on open) before the second release, not the first.
+
+What stays cheap whatever happens: moving a feature folder, renaming one, splitting an implementation in two, swapping one implementation for another, adding a kind of item or processor, adding a screen. None of those touches a contract, so none of them recompiles more than the assemblies and apps. What stays expensive is changing a foundation contract or `item`, which is why those get decided slowly and everything else doesn't have to be.
 
 ## To decide together
 

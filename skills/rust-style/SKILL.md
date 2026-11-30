@@ -5,7 +5,9 @@ description: FastTrackStudios Rust style, as a review. Use when writing or revie
 
 # Rust style: the review
 
-The style guide is `../../docs/content/` (served at http://127.0.0.1:4000 when `ddc serve` runs in that repo). Its patterns are built and measured in `../../examples/daw-lite`; the macros are in `../../architect`. This skill is the review that guide implies: one question per concern, what **yes** looks like, and the page to read when the answer is no.
+The style guide is `../../docs/content/` (served at http://127.0.0.1:4000 when `ddc serve` runs in that repo). Its patterns are built and measured in `../../examples/daw-lite`; the macros are in `../../architect`; the layout check is `../../tools/layout`. This skill is the review that guide implies: one question per concern, what **yes** looks like, and the page to read when the answer is no.
+
+The guide is alive. When the work in front of you needs something it doesn't cover, or shows a rule to be wrong, **change the guide in the same piece of work**: the page, this skill's question, and the check if a machine can enforce it. A rule learned and not written down gets learned again.
 
 ## Steps
 
@@ -22,12 +24,13 @@ Every crate is exactly one kind, declared in its manifest (`[package.metadata.st
 | contract | values, actions, the rule for each action, errors, service traits. `no_std`, bare name (`transport`) | contracts |
 | library | pure code | contracts, libraries |
 | implementation | does a contract's job (`transport-engine`, `timeline-doc`) | contracts, libraries |
-| screen | UI for one idea | contracts, libraries, screens |
+| ui (a screen) | UI for one idea | contracts, libraries, ui |
 | assembly | names implementations and wires them. No logic | all of the above |
-| app | a binary | assemblies, screens |
+| app | a binary | assemblies, ui, libraries, contracts |
 
-- Is every **implementation used by assemblies only**? Check: `cargo xtask layout`. Measure: `touch` its `lib.rs`, rebuild the apps, count `Compiling` lines. Yes is itself, an assembly and the apps.
-- Does the crate reach what it needs through its **parameters**, with no process-wide instance (`X::get()`, a `static`) and no `pub use` of another workspace crate?
+- Does `cargo xtask layout` pass? It checks the table above, that contracts are `no_std`, that no crate `pub use`s another workspace crate, that nothing outside an app holds a process-wide instance, the folders, and the budget. A workspace without it: add it (`layout = { path or git to tools/layout }`, one line in xtask's `main`).
+- Did a count in `layout-budget.txt` go up? Then the commit says why, and `cargo xtask layout --record` was run on purpose.
+- Is every **implementation used by assemblies only**? Measure: `touch` its `lib.rs`, rebuild the apps, count `Compiling` lines. Yes is itself, an assembly and the apps.
 - Is it in `features/<area>/<feature>/`, named for what a person would call it, with what an area shares in `shared/`?
 - New crate: was it made with `cargo xtask new <kind> <name>`?
 

@@ -10,6 +10,7 @@ kind = "app"
 
 [dependencies]
 ui.workspace = true
+session-assembly.workspace = true
 dioxus = { workspace = true, features = ["lib", "launch", "web"] }
 # Matches the fleet's wasm-bindgen-cli (devenv-fleet).
 wasm-bindgen = "=0.2.127"

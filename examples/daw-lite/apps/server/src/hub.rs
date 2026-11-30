@@ -34,7 +34,7 @@ pub struct Hub {
 
 impl Hub {
     pub fn new(deps: HubDeps) -> Self {
-        Self { deps, session: Arc::new(Mutex::new(Session::new(1))), relay: broadcast::channel(1024).0, connections: Arc::default() }
+        Self { deps, session: Arc::new(Mutex::new(session_assembly::session(1))), relay: broadcast::channel(1024).0, connections: Arc::default() }
     }
 
     /// The engine's copy of the session. If a thread panicked while holding
@@ -185,7 +185,7 @@ mod tests {
 
     /// Someone else in the session adds a clip: the frame they'd send, and their timeline after.
     fn someone_adds(id: u64) -> (Vec<u8>, Timeline) {
-        let mut someone = Session::new(2);
+        let mut someone = session_assembly::session(2);
         let frame = someone.execute(TimelineAction::AddClip { clip: clip(id) }).expect("a new clip on an empty timeline");
         (frame.encode(), someone.timeline())
     }
@@ -232,7 +232,7 @@ mod tests {
         rig.hub.take_in(SENDER, &bytes);
 
         // A newcomer with nothing says what they have.
-        let mut newcomer = Session::new(3);
+        let mut newcomer = session_assembly::session(3);
         let answer = rig.hub.take_in(9, &newcomer.version().encode());
 
         let (transport, changes) = answer.split_last().expect("an answer");
@@ -244,14 +244,14 @@ mod tests {
     #[test]
     fn a_version_from_someone_up_to_date_gets_only_the_transport() {
         let rig = rig();
-        let answer = rig.hub.take_in(9, &Session::new(3).version().encode());
+        let answer = rig.hub.take_in(9, &session_assembly::session(3).version().encode());
         assert!(matches!(answer.as_slice(), [Frame::Transport(_)]));
     }
 
     #[test]
     fn presence_is_passed_on_and_not_kept() {
         let mut rig = rig();
-        let bytes = Session::new(2).presence_frame(&Presence::new(2, "Sam")).encode();
+        let bytes = session_assembly::session(2).presence_frame(&Presence::new(2, "Sam")).encode();
 
         let answer = rig.hub.take_in(SENDER, &bytes);
 

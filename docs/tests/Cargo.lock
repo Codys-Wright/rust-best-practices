@@ -304,6 +304,7 @@ dependencies = [
  "serde",
  "serde_json",
  "session",
+ "session-assembly",
  "thiserror 2.0.21",
  "timeline",
  "tokio",
@@ -1896,9 +1897,17 @@ dependencies = [
  "serde_json",
  "telemetry",
  "timeline",
- "timeline-doc",
  "tracing",
  "transport",
+]
+
+[[package]]
+name = "session-assembly"
+version = "0.1.0"
+dependencies = [
+ "session",
+ "timeline",
+ "timeline-doc",
 ]
 
 [[package]]

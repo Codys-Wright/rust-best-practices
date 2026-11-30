@@ -225,6 +225,63 @@ edit-engine = { workspace = true }
 | A new method on a widely used trait | its dependents and every implementation (rare, and reviewed) |
 | A shared value type (`ProjectId`) | everything above it. Keep these crates tiny and stable |
 
+## Enforcing the layout
+
+A layout that's only written down erodes one reasonable-looking dependency at a time. So it's checked, by `cargo xtask layout`, in every workspace that follows this guide. The rules are one shared tool (`tools/layout` in the style guide's repository), so every repository runs the same check.
+
+Each crate says what it is:
+
+```toml
+[package.metadata.style]
+kind = "contract"   # contract | library | impl | fake | ui | assembly | app | tool
+```
+
+and the check fails on any of these:
+
+| Rule | What it stops |
+|---|---|
+| **Edges.** A kind may depend only on the kinds its row allows (below) | a screen depending on DSP, an app naming an implementation |
+| **Contracts** are `#![no_std]` and `#![forbid(unsafe_code)]`, with outside dependencies from an allow-list | a contract that quietly needs a runtime |
+| **No facades.** A crate doesn't `pub use` another workspace crate | "the API crate" that re-exports the engine |
+| **No process-wide instance.** Outside apps, no `static` holding a lock or a once-cell | `Daw::get()`: a dependency no manifest shows |
+| **Folders**, when the workspace turns it on: `foundation/<crate>`, `features/<area>/<feature>/<crate>`, `apps/<crate>` | a crate in a folder that says it's something else |
+| **The budget.** How many crates each crate recompiles is recorded, and may only go up on purpose | the slow widening nobody decided on |
+
+| A crate of kind | may depend on |
+|---|---|
+| contract | contracts |
+| library | contracts, libraries |
+| impl | contracts, libraries |
+| fake | contracts, libraries |
+| ui | contracts, libraries, ui |
+| assembly | contracts, libraries, impls, fakes, ui |
+| app | contracts, libraries, ui, assemblies |
+
+A fake is also allowed in anyone's tests. An implementation is allowed in nobody's but an assembly's, tests included.
+
+**The budget** is a file, `layout-budget.txt`, written by `cargo xtask layout --record`: one line per crate with how many others recompile when it's edited. From then on the check fails when a number goes up. Two things it caught in daw-lite, both by making the mistake on purpose:
+
+```text
+$ cargo xtask layout          # after giving the screen crate a dependency on an assembly
+layout: ui (ui) -> session-assembly (assembly): not allowed. A ui may depend on: contract, library, ui
+layout: timeline-doc: editing it now recompiles 5 crates, was 4: desktop, server, session-assembly, ui, web. If that's intended, `cargo xtask layout --record` and say why in the commit
+
+$ cargo xtask layout          # after one more crate started using the timeline contract
+layout: timeline: editing it now recompiles 12 crates, was 11: …
+```
+
+The second one isn't forbidden. A contract gaining a user is normal. It just can't happen without someone seeing the number and recording it, which puts the change in the diff where a reviewer reads it.
+
+```sh
+cargo xtask layout              # check everything
+cargo xtask layout --record     # accept the current numbers
+cargo xtask layout --rebuilds   # print them, widest first
+```
+
+An exception to the facade or instance rule is marked on the line, with its reason: `// layout:allow(static) the one clock every test shares`.
+
+The first real thing the stricter check found was in this guide's own example: the screen crate reached the document's implementation through the session. Fixing it (the session now holds the contract's `SharedTimeline`, and a small assembly picks the real document) took editing the document from recompiling five crates to recompiling itself, that assembly and the apps.
+
 ## Rules
 
 1. **Only the assembly crate (and an implementation's own tests) depends on an implementation crate.** `boundaries.toml` enforces it: each implementation lists the crates allowed to depend on it.

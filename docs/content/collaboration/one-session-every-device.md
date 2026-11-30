@@ -18,10 +18,11 @@ The `session` crate is what every participant has, whatever it runs on:
 Nothing in it touches a network. Two sessions are connected by handing one's frames to the other, which is what the tests do:
 
 ```rust
-use session::{Cursor, Frame, Point, Presence, Session, Tool};
+use session::{Cursor, Frame, Point, Presence, Tool};
 use timeline::{Clip, ClipId, TimelineAction};
 
-let (mut cody, mut sam) = (Session::new(1), Session::new(2));
+// A session holds "a shared timeline". The assembly picks the real one (a Loro document).
+let (mut cody, mut sam) = (session_assembly::session(1), session_assembly::session(2));
 
 // An action applies to Cody's own copy at once, and returns a frame for everyone else.
 let clip = Clip { id: ClipId(7), track: 0, start_beats: 4.0, length_beats: 4.0 };
@@ -41,7 +42,7 @@ let (_, seen) = &sam.others()[0];
 assert_eq!((seen.name.as_str(), seen.tool()), ("Cody", Some(Tool::Razor)));
 
 // Someone who joins late says what they have, and gets what they lack.
-let mut lee = Session::new(3);
+let mut lee = session_assembly::session(3);
 let answer = cody.receive([lee.version()]);
 lee.receive(answer);
 assert_eq!(lee.timeline(), cody.timeline());

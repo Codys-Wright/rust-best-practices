@@ -1301,6 +1301,7 @@ dependencies = [
  "dioxus",
  "futures-channel",
  "gossip-link",
+ "session-assembly",
  "tokio",
  "ui",
  "ureq",
@@ -3825,6 +3826,13 @@ name = "konst_macro_rules"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
+
+[[package]]
+name = "layout"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "lazy-js-bundle"
@@ -6625,6 +6633,7 @@ dependencies = [
  "playback",
  "serde_json",
  "session",
+ "session-assembly",
  "telemetry",
  "timeline",
  "tokio",
@@ -6654,9 +6663,18 @@ dependencies = [
  "serde_json",
  "telemetry",
  "timeline",
- "timeline-doc",
+ "timeline-fake",
  "tracing",
  "transport",
+]
+
+[[package]]
+name = "session-assembly"
+version = "0.1.0"
+dependencies = [
+ "session",
+ "timeline",
+ "timeline-doc",
 ]
 
 [[package]]
@@ -7303,6 +7321,15 @@ name = "timeline-doc"
 version = "0.1.0"
 dependencies = [
  "loro",
+ "timeline",
+]
+
+[[package]]
+name = "timeline-fake"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "timeline",
 ]
 
@@ -7993,6 +8020,7 @@ dependencies = [
  "futures-util",
  "gloo-net 0.6.0",
  "js-sys",
+ "session-assembly",
  "ui",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -8728,7 +8756,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
- "serde_json",
+ "layout",
 ]
 
 [[package]]

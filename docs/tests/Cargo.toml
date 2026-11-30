@@ -50,4 +50,5 @@ architect = { path = "../../architect/crates/architect", features = ["rt", "fake
 tokio-stream = { version = "0.1", features = ["sync"] }
 playback = { path = "../../examples/daw-lite/crates/playback" }
 session = { path = "../../examples/daw-lite/apps/session" }
+session-assembly = { path = "../../examples/daw-lite/apps/session-assembly" }
 osc-out = { path = "../../examples/daw-lite/crates/osc-out" }

@@ -9,4 +9,5 @@ description = "cargo xtask: checks the crate layout, and adds a new crate of a g
 kind = "tool"
 
 [dependencies]
-serde_json.workspace = true
+# The layout rules, shared by every workspace that follows the style guide.
+layout = { path = "../../../tools/layout" }

@@ -6,11 +6,10 @@ publish.workspace = true
 description = "What every participant holds: the shared timeline, presence, and the frames they exchange"
 
 [package.metadata.style]
-kind = "assembly"
+kind = "library"
 
 [dependencies]
 timeline.workspace = true
-timeline-doc.workspace = true
 transport.workspace = true
 telemetry.workspace = true
 loro.workspace = true
@@ -19,3 +18,6 @@ serde_json.workspace = true
 rmp-serde.workspace = true
 serde_bytes.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+timeline-fake.workspace = true

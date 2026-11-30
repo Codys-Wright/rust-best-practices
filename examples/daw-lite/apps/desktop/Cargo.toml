@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 ui.workspace = true
+session-assembly.workspace = true
 gossip-link.workspace = true
 dioxus = { workspace = true, features = ["lib", "launch", "desktop"] }
 futures-channel.workspace = true

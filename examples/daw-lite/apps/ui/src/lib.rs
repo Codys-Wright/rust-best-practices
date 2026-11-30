@@ -31,7 +31,7 @@ use futures_util::StreamExt;
 use gesture::{Gesture, Input, placed};
 use perf::FrameMeter;
 use session::{Cursor, Drag, Frame, Marquee, Perf, Point, Presence, Session, TimeSpan, Tool};
-use timeline::{Clip, ClipId, TRACKS, Timeline, TimelineAction, TimelineError};
+use timeline::{Clip, ClipId, SharedTimeline, TRACKS, Timeline, TimelineAction, TimelineError};
 use transport::{Micros, TransportAction, TransportError, TransportState, Update};
 
 const WIDTH: f64 = 800.0;
@@ -52,6 +52,8 @@ pub struct Platform {
     /// Different for every participant.
     pub peer: u64,
     pub name: String,
+    /// Makes this participant's copy of the shared timeline.
+    pub document: fn(u64) -> Box<dyn SharedTimeline + Send>,
     /// Frames out, to everyone else.
     pub send: UnboundedSender<Vec<u8>>,
     /// Frames in. The screen takes it once.
@@ -112,7 +114,7 @@ pub fn App() -> Element {
     };
 
     // The session, and a copy of its timeline for gestures to look things up in.
-    let mut session = use_hook(|| CopyValue::new(Session::new(peer)));
+    let mut session = use_hook(|| CopyValue::new(Session::new(peer, (platform.document)(peer))));
     let mut timeline = use_hook(|| CopyValue::new(Timeline::default()));
     // What's drawn from the session. Each changes only when its value does.
     let mut clips = use_signal(Vec::<Clip>::new);
