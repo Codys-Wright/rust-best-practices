@@ -7,18 +7,21 @@
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
     future::Future,
     pin::pin,
-    sync::{Arc, atomic::{AtomicUsize, Ordering}},
+    sync::Arc,
     task::{Context, Poll, Waker},
 };
 
 struct Counting;
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+// Counted per thread: tests run side by side, and one test's allocations
+// mustn't show up in another's count.
+thread_local! { static ALLOCATIONS: Cell<usize> = const { Cell::new(0) }; }
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::SeqCst);
+        let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -41,9 +44,9 @@ fn block_on<F: Future>(f: F) -> F::Output {
 }
 
 fn allocations_during<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    let before = ALLOCATIONS.load(Ordering::SeqCst);
+    let before = ALLOCATIONS.with(Cell::get);
     let out = f();
-    (out, ALLOCATIONS.load(Ordering::SeqCst) - before)
+    (out, ALLOCATIONS.with(Cell::get) - before)
 }
 
 /// A gain stage: the kind of service a DAW calls on its hot path.

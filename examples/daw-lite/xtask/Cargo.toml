@@ -3,7 +3,7 @@ name = "xtask"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "cargo xtask layout: checks the crate layout (kinds, dependency edges, no_std contracts)"
+description = "cargo xtask: checks the crate layout, and adds a new crate of a given kind"
 
 [package.metadata.style]
 kind = "tool"

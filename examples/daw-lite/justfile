@@ -17,6 +17,10 @@ check:
     cargo clippy -p desktop
     cargo xtask layout
 
+# Add a crate: `just new contract mixer`, `just new impl mixer-engine`
+new kind name:
+    cargo xtask new {{kind}} {{name}}
+
 # Build the browser UI (the engine serves it)
 web:
     dx build --platform web --package web
