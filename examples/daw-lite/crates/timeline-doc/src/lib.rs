@@ -88,6 +88,15 @@ impl TimelineDoc {
         }
     }
 
+    /// Take in several changes at once. Much cheaper than one at a time:
+    /// the document works out what changed once, not once per change. Import
+    /// everything that arrived since the last frame this way.
+    pub fn import_all(&mut self, changes: &[Vec<u8>]) {
+        if let Err(error) = self.doc.import_batch(changes) {
+            debug_assert!(false, "import failed: {error}");
+        }
+    }
+
     /// What this copy has seen.
     pub fn version(&self) -> VersionVector {
         self.doc.oplog_vv()

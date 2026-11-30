@@ -12,13 +12,17 @@
 //! - **Repair**: now and then a peer compares versions with one neighbour
 //!   and they send each other what's missing. Slow, but it always finishes
 //!   the job, including for a peer that was offline.
+//!
+//! Time moves in rounds. Each round some people edit, and every peer takes
+//! in what arrived as **one batch**, as an app does once per frame.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
 use timeline::{Clip, ClipId, TimelineAction};
 use timeline_doc::TimelineDoc;
 
 const NEIGHBOURS: usize = 5;
+const EDITS_PER_ROUND: usize = 20;
 const LOSS_PERCENT: u64 = 20;
 
 /// A small deterministic random number generator, so the test is repeatable.
@@ -33,33 +37,44 @@ impl Random {
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
+    fn lost(&mut self) -> bool {
+        self.next() % 100 < LOSS_PERCENT
+    }
 }
 
 struct Peer {
     doc: TimelineDoc,
     neighbours: Vec<usize>,
+    /// Changes already taken in, by fingerprint, so each is passed on once.
     seen: HashSet<u64>,
+    /// What has arrived since this peer last looked.
+    inbox: Vec<Vec<u8>>,
+}
+
+impl Peer {
+    /// Take in what arrived, as one batch. Returns the changes that were new.
+    fn take_in(&mut self) -> Vec<Vec<u8>> {
+        let arrived = std::mem::take(&mut self.inbox);
+        let new: Vec<Vec<u8>> = arrived.into_iter().filter(|change| self.seen.insert(fingerprint(change))).collect();
+        if !new.is_empty() {
+            self.doc.import_all(&new);
+        }
+        new
+    }
 }
 
 fn fingerprint(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// Always runs: 30 peers.
 #[test]
-fn thirty_peers_converge_over_a_lossy_network() {
-    simulate(30, 200);
-}
-
-/// The full size. About a minute: `cargo test -p timeline-doc -- --ignored --nocapture`.
-#[test]
-#[ignore = "takes about a minute"]
 fn a_hundred_peers_converge_over_a_lossy_network() {
     simulate(100, 600);
 }
 
 fn simulate(count: usize, edits: usize) {
     let mut random = Random(0x5EED);
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
 
     // Everyone knows the next peer round the ring (so the network is
     // connected), plus a few at random.
@@ -72,55 +87,57 @@ fn simulate(count: usize, edits: usize) {
                     neighbours.push(other);
                 }
             }
-            Peer { doc: TimelineDoc::new(n as u64 + 1), neighbours, seen: HashSet::new() }
+            Peer { doc: TimelineDoc::new(n as u64 + 1), neighbours, seen: HashSet::new(), inbox: Vec::new() }
         })
         .collect();
 
-    // ── gossip: everyone edits, changes spread peer to peer ──
-    let mut in_flight: VecDeque<(usize, Vec<u8>)> = VecDeque::new();
-    let (mut sent, mut lost, mut next_clip) = (0u64, 0u64, 0u64);
-    for _ in 0..edits {
-        let who = random.below(count);
-        let clips = peers[who].doc.view().clips().to_vec();
-        let action = match (random.below(10), clips.is_empty()) {
-            (0..=3, _) | (_, true) => {
-                next_clip += 1;
-                TimelineAction::AddClip { clip: Clip { id: ClipId(next_clip), track: random.below(4) as u32, start_beats: random.below(64) as f64, length_beats: 4.0 } }
-            }
-            (4..=8, _) => TimelineAction::MoveClip { id: clips[random.below(clips.len())].id, track: random.below(4) as u32, start_beats: random.below(64) as f64 },
-            _ => TimelineAction::RemoveClip { id: clips[random.below(clips.len())].id },
-        };
-        // The edit is applied locally at once, whatever the network does.
-        if let Ok(change) = peers[who].doc.execute(action) {
-            peers[who].seen.insert(fingerprint(&change));
-            for &to in &peers[who].neighbours {
-                in_flight.push_back((to, change.clone()));
-            }
-        }
-        // Deliver some of what's in flight before the next edit, so edits overlap.
-        for _ in 0..40 {
-            let Some((to, change)) = in_flight.pop_front() else { break };
+    let (mut sent, mut lost, mut next_clip, mut edits_left) = (0u64, 0u64, 0u64, edits);
+    // Send `change` from `from` to each of its neighbours. Some don't arrive.
+    let mut send = |peers: &mut Vec<Peer>, random: &mut Random, from: usize, change: &Vec<u8>| {
+        for to in peers[from].neighbours.clone() {
             sent += 1;
-            if random.next() % 100 < LOSS_PERCENT {
+            if random.lost() {
                 lost += 1;
-                continue;
-            }
-            if peers[to].seen.insert(fingerprint(&change)) {
-                peers[to].doc.import(&change);
-                for &onward in &peers[to].neighbours.clone() {
-                    in_flight.push_back((onward, change.clone()));
-                }
+            } else {
+                peers[to].inbox.push(change.clone());
             }
         }
-    }
-    while let Some((to, change)) = in_flight.pop_front() {
-        sent += 1;
-        if random.next() % 100 < LOSS_PERCENT {
-            lost += 1;
-        } else if peers[to].seen.insert(fingerprint(&change)) {
-            peers[to].doc.import(&change);
-            for &onward in &peers[to].neighbours.clone() {
-                in_flight.push_back((onward, change.clone()));
+    };
+
+    // ── gossip ──
+    while edits_left > 0 || peers.iter().any(|peer| !peer.inbox.is_empty()) {
+        // Some people edit. Each edit applies to its author's copy at once.
+        for _ in 0..EDITS_PER_ROUND.min(edits_left) {
+            edits_left -= 1;
+            let who = random.below(count);
+            let clips = peers[who].doc.view().clips().to_vec();
+            let action = match (random.below(10), clips.is_empty()) {
+                (0..=3, _) | (_, true) => {
+                    next_clip += 1;
+                    TimelineAction::AddClip { clip: Clip { id: ClipId(next_clip), track: random.below(4) as u32, start_beats: random.below(64) as f64, length_beats: 4.0 } }
+                }
+                (4..=8, _) => TimelineAction::MoveClip { id: clips[random.below(clips.len())].id, track: random.below(4) as u32, start_beats: random.below(64) as f64 },
+                _ => TimelineAction::RemoveClip { id: clips[random.below(clips.len())].id },
+            };
+            if let Ok(change) = peers[who].doc.execute(action) {
+                peers[who].seen.insert(fingerprint(&change));
+                send(&mut peers, &mut random, who, &change);
+            }
+        }
+        // Every peer takes in what arrived, as one batch. The peers are
+        // independent here, so they run on separate threads, as they would
+        // on separate machines.
+        let news: Vec<Vec<Vec<u8>>> = std::thread::scope(|scope| {
+            let workers: Vec<_> = peers
+                .chunks_mut(count.div_ceil(threads))
+                .map(|chunk| scope.spawn(move || chunk.iter_mut().map(Peer::take_in).collect::<Vec<_>>()))
+                .collect();
+            workers.into_iter().flat_map(|worker| worker.join().expect("a peer panicked")).collect()
+        });
+        // Then each passes on what was new to it.
+        for (n, new) in news.iter().enumerate() {
+            for change in new {
+                send(&mut peers, &mut random, n, change);
             }
         }
     }

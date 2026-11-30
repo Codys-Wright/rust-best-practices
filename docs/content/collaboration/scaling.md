@@ -25,12 +25,15 @@ Gossip is fast, but a device can miss a change: a neighbour left, a connection d
 
 ```rust,ignore
 // examples/daw-lite/crates/timeline-doc/tests/hundred_peers.rs
-// Gossip: a change we haven't seen is applied and passed on.
-if peers[to].seen.insert(fingerprint(&change)) {
-    peers[to].doc.import(&change);
-    for &onward in &peers[to].neighbours.clone() {
-        in_flight.push_back((onward, change.clone()));
+/// Gossip: take in what arrived, as one batch. Returns the changes that were
+/// new, which are then passed on to this peer's neighbours.
+fn take_in(&mut self) -> Vec<Vec<u8>> {
+    let arrived = std::mem::take(&mut self.inbox);
+    let new: Vec<Vec<u8>> = arrived.into_iter().filter(|change| self.seen.insert(fingerprint(change))).collect();
+    if !new.is_empty() {
+        self.doc.import_all(&new);
     }
+    new
 }
 
 // Repair: compare versions with one neighbour, send each other what's missing.
@@ -42,13 +45,13 @@ peers[b].doc.import(&for_b);
 
 ## What the simulation showed
 
-Everyone edits the same timeline at random (add, move and remove clips), each device has 5 neighbours, and **one message in five is lost**:
+A hundred people edit the same timeline at random (600 edits: add, move and remove clips). Each device has 5 neighbours, and **one message in five is lost**:
 
-| | 30 people, 200 edits | 100 people, 600 edits |
-|---|---|---|
-| Copies complete after gossip alone | 21 of 30 | **1 of 100** |
-| Repair rounds until every copy is identical | 1 | 2 |
-| Messages per edit, forwarding to every neighbour | 149 | 495 |
+| | Result |
+|---|---|
+| Copies complete after gossip alone | **1 of 100** |
+| Repair rounds until every copy is identical | 2 |
+| Messages per edit, forwarding to every neighbour | 493 |
 
 Three things to take from it:
 
@@ -56,13 +59,37 @@ Three things to take from it:
 - **Repair isn't optional.** With losses, gossip alone left 99 of 100 copies missing something. Two rounds of repair fixed all of them.
 - **Forwarding to every neighbour is wasteful**: about people × neighbours messages per edit. A real gossip protocol sends each change along a tree, about one message per person, and only a short "I have this" note on the other links. That's another reason to use `iroh-gossip` and not write our own.
 
-Run it yourself:
+Run it yourself (about three seconds):
 
 ```sh
 cd examples/daw-lite
-cargo test -p timeline-doc -- --nocapture                # 30 people, about a second
-cargo test -p timeline-doc -- --ignored --nocapture      # 100 people, about a minute
+cargo test -p timeline-doc --test hundred_peers -- --nocapture
 ```
+
+## What importing costs, and how to keep it small
+
+The first version of that test took six minutes. Finding out why gave three rules.
+
+**Import in batches.** A device that has made edits of its own pays for each incoming change separately when they're imported one at a time. Measured: 600 changes from 100 editors, into a document with one local edit:
+
+| How they're imported | Time |
+|---|---|
+| One at a time | 333 ms |
+| In batches of ten | 19 ms |
+| As one batch | 7 ms |
+
+So an app collects what arrived since the last frame and imports it once (`import_batch` in Loro; `TimelineDoc::import_all` in daw-lite).
+
+**The cost of a change grows with the number of people editing.** Loro records, for each change, what its author had seen from every other editor. With 100 people editing at once, a profile showed most of the import time going into combining those records: about a third of a millisecond per change, against about a hundredth with one editor. In a real session that's nothing: 100 people produce a few changes a second between them. It only shows up when a test pushes tens of thousands through.
+
+**Build dependencies optimised, and simulate peers in parallel.** Unoptimised, Loro made the run take minutes; daw-lite's workspace sets `opt-level = 3` for dependencies in every profile. And the simulated devices import on separate threads, as separate machines would.
+
+| Step | Time for the 100-person run |
+|---|---|
+| As first written | 6 minutes |
+| Dependencies optimised | 52 s |
+| Importing in batches | 22 s |
+| Peers importing in parallel | 3.3 s |
 
 ## Presence needs a budget
 
@@ -97,4 +124,5 @@ A browser tab can't be a full gossip member today, because it can't accept conne
 - **Every device also repairs**, by comparing versions with a neighbour. Gossip alone doesn't guarantee anyone is complete.
 - **Presence is rationed**: a few updates a second, only what changed, only what's visible, latest wins.
 - **Nothing about a feature changes with the size of the session.** Features read and write the document.
-- **Test convergence with losses**, at the size you intend to support.
+- **Import what arrived as one batch per frame**, never one change at a time.
+- **Test convergence with losses**, at the size you intend to support, and keep that test fast enough to run every time.
