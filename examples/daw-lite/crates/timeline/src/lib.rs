@@ -1,0 +1,144 @@
+//! The timeline contract: clips on tracks, as Document state.
+//!
+//! [`Timeline::apply`] is the rule for every action, as a pure function of
+//! plain values. An implementation that keeps the clips somewhere else (a
+//! shared document, see `timeline-doc`) is tested against it.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// How many tracks the timeline has.
+pub const TRACKS: u32 = 4;
+
+/// Chosen at random by whoever creates the clip, so two people creating
+/// clips at once never pick the same one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ClipId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Clip {
+    pub id: ClipId,
+    pub track: u32,
+    pub start_beats: f64,
+    pub length_beats: f64,
+}
+
+impl Clip {
+    /// On a real track, at or after the start, and longer than nothing.
+    pub fn is_valid(&self) -> bool {
+        self.track < TRACKS && self.start_beats >= 0.0 && self.length_beats > 0.0
+    }
+}
+
+/// Everything anyone can do to the timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum TimelineAction {
+    /// Add a clip.
+    AddClip { clip: Clip },
+    /// Move a clip to a track and a position, in beats.
+    MoveClip { id: ClipId, track: u32, start_beats: f64 },
+    /// Remove a clip.
+    RemoveClip { id: ClipId },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "snake_case")]
+pub enum TimelineError {
+    #[error("there is no clip {}", id.0)]
+    NoSuchClip { id: ClipId },
+    #[error("clip {} already exists", id.0)]
+    ClipExists { id: ClipId },
+    #[error("that position is off the timeline")]
+    OffTheTimeline,
+}
+
+/// The clips, in id order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Timeline {
+    clips: Vec<Clip>,
+}
+
+impl Timeline {
+    /// A timeline of `clips`. Invalid clips are left out: a merged document
+    /// can hold anything, and this is where it becomes safe to show.
+    pub fn from_clips(clips: impl IntoIterator<Item = Clip>) -> Self {
+        let mut clips: Vec<Clip> = clips.into_iter().filter(Clip::is_valid).collect();
+        clips.sort_by_key(|clip| clip.id);
+        clips.dedup_by_key(|clip| clip.id);
+        Self { clips }
+    }
+
+    pub fn clips(&self) -> &[Clip] {
+        &self.clips
+    }
+
+    pub fn clip(&self, id: ClipId) -> Option<&Clip> {
+        self.clips.iter().find(|clip| clip.id == id)
+    }
+
+    /// The timeline after `action`, or why the action is refused.
+    pub fn apply(&self, action: TimelineAction) -> Result<Self, TimelineError> {
+        let mut clips = self.clips.clone();
+        match action {
+            TimelineAction::AddClip { clip } if self.clip(clip.id).is_some() => return Err(TimelineError::ClipExists { id: clip.id }),
+            TimelineAction::AddClip { clip } if !clip.is_valid() => return Err(TimelineError::OffTheTimeline),
+            TimelineAction::AddClip { clip } => clips.push(clip),
+            TimelineAction::MoveClip { id, track, start_beats } => {
+                let clip = clips.iter_mut().find(|clip| clip.id == id).ok_or(TimelineError::NoSuchClip { id })?;
+                (clip.track, clip.start_beats) = (track, start_beats);
+                if !clip.is_valid() {
+                    return Err(TimelineError::OffTheTimeline);
+                }
+            }
+            TimelineAction::RemoveClip { id } => {
+                let before = clips.len();
+                clips.retain(|clip| clip.id != id);
+                if clips.len() == before {
+                    return Err(TimelineError::NoSuchClip { id });
+                }
+            }
+        }
+        Ok(Self::from_clips(clips))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use TimelineAction::*;
+
+    fn clip(id: u64, track: u32, start: f64) -> Clip {
+        Clip { id: ClipId(id), track, start_beats: start, length_beats: 4.0 }
+    }
+
+    #[test]
+    fn add_move_remove() {
+        let timeline = Timeline::default().apply(AddClip { clip: clip(1, 0, 0.0) }).unwrap();
+        let moved = timeline.apply(MoveClip { id: ClipId(1), track: 2, start_beats: 8.0 }).unwrap();
+        assert_eq!(moved.clips(), [clip(1, 2, 8.0)]);
+        assert!(moved.apply(RemoveClip { id: ClipId(1) }).unwrap().clips().is_empty());
+    }
+
+    #[test]
+    fn actions_are_refused_with_a_reason() {
+        let timeline = Timeline::default().apply(AddClip { clip: clip(1, 0, 0.0) }).unwrap();
+        assert_eq!(timeline.apply(AddClip { clip: clip(1, 1, 4.0) }), Err(TimelineError::ClipExists { id: ClipId(1) }));
+        assert_eq!(timeline.apply(MoveClip { id: ClipId(1), track: 9, start_beats: 0.0 }), Err(TimelineError::OffTheTimeline));
+        assert_eq!(timeline.apply(MoveClip { id: ClipId(1), track: 0, start_beats: f64::NAN }), Err(TimelineError::OffTheTimeline));
+        assert_eq!(timeline.apply(RemoveClip { id: ClipId(7) }), Err(TimelineError::NoSuchClip { id: ClipId(7) }));
+    }
+
+    #[test]
+    fn invalid_clips_from_a_merge_are_left_out() {
+        let merged = Timeline::from_clips([clip(1, 0, 0.0), clip(2, 99, 0.0), clip(3, 1, -4.0)]);
+        assert_eq!(merged.clips(), [clip(1, 0, 0.0)]);
+    }
+}

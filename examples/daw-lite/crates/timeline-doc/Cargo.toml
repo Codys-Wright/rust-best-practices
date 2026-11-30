@@ -1,0 +1,13 @@
+[package]
+name = "timeline-doc"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The timeline in a Loro document: local-first, merged, with per-person undo"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+timeline.workspace = true
+loro.workspace = true

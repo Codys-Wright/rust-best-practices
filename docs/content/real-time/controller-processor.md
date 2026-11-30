@@ -211,6 +211,33 @@ assert_eq!(ALLOCATIONS.with(Cell::get) - before, 0);
 
 Processors are also tested without a device: call `process` by hand with known input and compare the output. Every daw-lite test runs that way, so they're exact and need no sound card.
 
+## Where this is going: declare the kind, and the wiring follows
+
+Today a pair is written by hand, as above. The plan is a macro, `#[architect::processor]`, where each field says which [kind of state](/state/kinds/) it is, and the plumbing for that kind is generated. This is a design, not built yet:
+
+```rust,ignore
+#[architect::processor]
+pub struct Gain {
+    /// Document: saved, synced to everyone in the session, undoable.
+    /// Reaches the audio thread as an atomic, smoothed.
+    #[document(range = -60.0..=12.0, default = 0.0, unit = "dB")]
+    level: Param<f32>,
+
+    /// Measurement: written by the processor, read by anyone at their own rate.
+    #[measurement]
+    peak: Meter<f32>,
+}
+```
+
+From that, the controller would get:
+
+- `set_level` as an [action](/actions/), which commits to the shared [document](/collaboration/documents/). Every device's controller follows the document and updates its own processor, so a fader moved on one machine moves on all of them;
+- a gesture (`begin`, live values through presence, `end`) that lands as one change and one [undo](/state/undo/) step;
+- `peak()`, read from the atomic;
+- the parameter's range, unit and text form, for generic UIs and plugin formats.
+
+So the state kinds aren't only vocabulary. They're what the macro is told, and a field can't be saved, synced or undone by accident: it is what it's declared to be.
+
 ## Rules
 
 **In `process`:**
