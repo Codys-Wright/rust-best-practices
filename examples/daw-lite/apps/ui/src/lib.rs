@@ -360,7 +360,7 @@ pub fn App() -> Element {
                     div {
                         class: "razor",
                         style: match (me.tool, me.cursor) {
-                            (Tool::Razor, Some((rows, beats))) => format!("left: {}%; top: {}px; background: {}", beats / length * 100.0, rows.floor() * ROW, colour(me.hue, 60)),
+                            (Tool::Razor, Some((rows, beats))) => format!("display: block; left: {}%; top: {}px; background: {}", beats / length * 100.0, rows.floor() * ROW, colour(me.hue, 60)),
                             _ => "display: none".to_string(),
                         },
                     }
@@ -474,11 +474,16 @@ fn PersonLayer(person: Presence, clips: Vec<Clip>, length: f64) -> Element {
 /// Someone else's pointer: an arrow with their name, or a razor line across
 /// the track when that's the tool they hold. Always the same elements;
 /// hidden when they have no pointer here.
+///
+/// Every style here states every property it ever sets (`display`,
+/// `background`), in every state. Dioxus doesn't clear a property that
+/// drops out of the style text, so a leftover `display: none` would keep
+/// the element hidden for good.
 #[component]
 fn Pointer(at: Option<(f64, f64)>, length: f64, razor: bool, name: String, hue: u16) -> Element {
     let style = match at {
-        Some((rows, beats)) if razor => format!("left: {}%; top: {}px; background: {}", beats / length * 100.0, rows.floor() * ROW, colour(hue, 55)),
-        Some((rows, beats)) => format!("left: {}%; top: {}px", beats / length * 100.0, rows * ROW),
+        Some((rows, beats)) if razor => format!("display: block; left: {}%; top: {}px; background: {}", beats / length * 100.0, rows.floor() * ROW, colour(hue, 55)),
+        Some((rows, beats)) => format!("display: block; left: {}%; top: {}px; background: none", beats / length * 100.0, rows * ROW),
         None => "display: none".to_string(),
     };
     rsx! {
@@ -497,7 +502,7 @@ fn Pointer(at: Option<(f64, f64)>, length: f64, razor: bool, name: String, hue: 
 fn Marquee(corners: Option<((f64, f64), (f64, f64))>, length: f64, hue: u16, glide: bool) -> Element {
     let style = match corners {
         Some(((r0, b0), (r1, b1))) => format!(
-            "left: {}%; top: {}px; width: {}%; height: {}px; border-color: {}; background: hsl({hue} 70% 55% / .12)",
+            "display: block; left: {}%; top: {}px; width: {}%; height: {}px; border-color: {}; background: hsl({hue} 70% 55% / .12)",
             b0.min(b1) / length * 100.0,
             r0.min(r1) * ROW,
             (b1 - b0).abs() / length * 100.0,
@@ -516,7 +521,7 @@ fn Marquee(corners: Option<((f64, f64), (f64, f64))>, length: f64, hue: u16, gli
 fn TimeBand(span: Option<(f64, f64)>, length: f64, hue: u16, mine: bool) -> Element {
     let style = match span {
         Some((from, to)) => format!(
-            "left: {}%; width: {}%; background: hsl({hue} 70% 55% / {}); border-color: {}",
+            "display: block; left: {}%; width: {}%; background: hsl({hue} 70% 55% / {}); border-color: {}",
             from / length * 100.0,
             (to - from) / length * 100.0,
             if mine { ".22" } else { ".16" },
