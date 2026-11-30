@@ -1,6 +1,6 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-11-30, 12:20 UTC (04:20 on thebattleship), just after the first workers were started.
+Kept current by the orchestrator. Last updated: 2026-11-30, 12:30 UTC (04:30 on thebattleship), after the first inventory came in.
 
 ## Where things stand
 
@@ -24,7 +24,8 @@ The groundwork is in place and verified: architect is published on its `lean` br
 | 0. Workspace, layout check, generator, telemetry, CI | in progress (1 worker, thebattleship) | not verified |
 | Spike: the typed-port processor graph | in progress (1 worker, thebattleship) | not verified |
 | Conformance tests in daw-lite | in progress (1 worker, thebattleship) | not verified |
-| Parity inventory (`PARITY.md`) | in progress (5 workers: 1 thebattleship, 2 airlock, 2 voyager) | not verified |
+| Parity inventory (`PARITY.md`) | 1 of 5 slices in (`parity/dsp.md`, its total checked against `count.py`: 227,856); 4 in progress | the dsp slice's line total re-counted by me and equal |
+| Reference baseline: the deleted dsp golden tests restored and run against the old code | in progress (1 worker, airlock) | not verified |
 | 1 to 10 | not started | |
 
 ## Parity
@@ -36,6 +37,16 @@ The groundwork is in place and verified: architect is published on its `lean` br
 | (none yet) | | | | |
 
 Counted with `python3 proposals/studio/count.py <dir>` (the `code` column: non-blank, non-comment Rust lines outside tests).
+
+### What the first inventory found (dsp, plug-ins, plug-in faces: 52 crates, 227,856 lines)
+
+Full list: `proposals/studio/parity/dsp.md`. Three things you should know before anything else:
+
+1. **Most of this slice's tests were deleted on 2026-10-24** by commit `b79cf3475` ("cut tests to core"): 2,316 tests then, 413 now. They are all in git history. The parity check for the effects is mostly "restore them and make them pass in the new place".
+2. **206 golden reference renders are still in the tree and no test reads them.** A worker on airlock is restoring the tests that read them and running them against the old code, without changing a tolerance or a golden, so we know the "before".
+3. **The "far fewer lines" claim is weak for this slice.** `plugin-faces` (84,541 lines) is not repeated code: measured, 0.5% of it is duplicated functions; it is hand-made vector art, and 62,014 of its lines are guitar-rig faces. The inventory's honest estimate for the slice is about 190,000 lines from 227,856 (17% smaller), from removing the four separate wrappers around the same 15 effects. The big savings, if they exist, are elsewhere.
+
+Also found: the `fts-model-*` crates and the bundled plug-in shells claim the same CLAP and VST3 ids, so a saved project's plug-in id is ambiguous today; the mic-modelling reference test passes silently when its private capture files are missing.
 
 ## Recompile numbers
 
@@ -60,7 +71,8 @@ All reversible.
 
 ## Blocked on you
 
-Nothing yet.
+- **Which plug-in id wins.** The `fts-model-*` crates and the bundled shells both claim e.g. `com.fasttrackstudio.comp`. The rewrite will keep the ids of the bundled shells (what `bundler.toml` ships) unless you say otherwise.
+- **Goldens that no longer match.** If restored golden tests fail against today's old code, they are listed, not re-recorded. Re-recording is your call.
 
 ## Added to the style guide tonight
 
@@ -72,7 +84,7 @@ Nothing yet.
 | Host | What it is | Used for tonight |
 |---|---|---|
 | thebattleship | Linux, 32 threads, 186 GB, Rust 1.99.1, `gh` is fts-forge; 358 GB free on the dev drive; load about 13 from another workspace check when the night started | builds: step 0, the spike, conformance; one inventory |
-| airlock | macOS (details arrive with its first worker's report) | two inventories (reading only) |
+| airlock | macOS 27.2, Apple M4, 16 GB, Rust 1.99.1, `gh` is fts-forge; 434 GB free on `/Volumes/build-disk`; idle. Its Studio checkout is at `1dcad37`, so inventories read a detached worktree at `6985ad98f` | two inventories; then the dsp reference baseline (one scoped build at a time) |
 | voyager | macOS laptop, may sleep (details arrive with its first worker's report) | two inventories (reading only, pushed early and often) |
 
 ## What it cost
@@ -80,7 +92,7 @@ Nothing yet.
 | Host | Threads started | Stopped by me | Running now |
 |---|---|---|---|
 | thebattleship | 4 | 0 | 4 |
-| airlock | 2 | 0 | 2 |
+| airlock | 3 | 0 | 2 |
 | voyager | 2 | 0 | 2 |
 
 All workers are `claude-opus-5-5`; effort `high` for step 0, the spike and conformance, `medium` for the inventories.
