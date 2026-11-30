@@ -2,15 +2,26 @@
 import json, pathlib, sys, collections
 
 here = pathlib.Path(__file__).parent
-crates, order = {}, []
+crates, order, folders = {}, [], {}
 for line in (here / "graph.txt").read_text().splitlines():
     line = line.strip()
     if not line or line.startswith("#"):
+        continue
+    if line.startswith("@"):
+        folder, names = line[1:].split(":")
+        folders[folder.strip()] = names.split()
         continue
     name, kind, area, deps, what = [part.strip() for part in line.split("|")]
     assert name not in crates, f"{name} is listed twice"
     crates[name] = {"kind": kind, "area": area, "deps": deps.split(), "what": what}
     order.append(name)
+
+# Every crate lives in exactly one folder.
+placed = [name for names in folders.values() for name in names]
+assert sorted(placed) == sorted(crates), f"folders and crates disagree: {sorted(set(placed) ^ set(crates))}"
+for folder, names in folders.items():
+    for name in names:
+        crates[name]["folder"] = folder
 
 # Which kinds a kind may depend on. The whole plan rests on this table.
 ALLOWED = {
@@ -61,7 +72,7 @@ for kind in ["contract", "library", "impl", "ui", "assembly", "app"]:
     counts = sorted(by_kind[kind])
     print(f"{kind:<10} {len(counts):>6}  {counts[0]:>3} / {counts[len(counts) // 2]:>3} / {counts[-1]:>3}")
 print()
-for name in ["reverb", "stretch-pv", "audio-item-player", "cue-player", "dmx-artnet", "sampler", "project-doc", "cue-item", "track", "item", "processor", "dsp-core", "time", "ui-kit", "timeline-view", "studio-engine"]:
+for name in ["reverb", "stretch-pv", "audio-item-player", "cue-player", "dmx-artnet", "sampler", "project-doc", "cue-item", "track", "item", "processor", "dsp-core", "time", "ui-kit", "timeline-view", "fixture", "dmx", "studio-engine"]:
     c = crates[name]
     print(f"edit {name:<18} ({c['kind']:<8}) rebuilds {len(c['rebuilds']):>3}: {', '.join(c['rebuilds'][:9])}{' …' if len(c['rebuilds']) > 9 else ''}")
 
@@ -79,7 +90,7 @@ STANDALONE = """<style>
   .sg { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
 </style>"""
 template = (here / "viewer.html").read_text()
-data = json.dumps({"order": order, "crates": crates}, separators=(",", ":"))
+data = json.dumps({"order": order, "crates": crates, "folders": folders}, separators=(",", ":"))
 page = template.replace("/*DATA*/null", data)
 (here / "graph.html").write_text(page.replace("<!--STANDALONE-->", STANDALONE))
 (here / "graph-embed.html").write_text(page.replace("<!--STANDALONE-->", ""))

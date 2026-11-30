@@ -43,14 +43,93 @@ Six kinds of crate, and one table of which may depend on which. This is the whol
 
 The line that does the work is "an implementation is used by assemblies only". It's why editing one recompiles itself, an assembly and an app, and it's checked by `build.py` on the plan and would be checked by `cargo xtask layout` on the code.
 
-The plan has 124 crates. What an edit recompiles:
+The plan has 121 crates so far. What an edit recompiles:
 
 | Kind | Crates | Fewest | Typical | Most |
 |---|---|---|---|---|
-| Contracts | 36 | 3 | 11 | 76 (`time`) |
+| Contracts | 36 | 3 | 9 | 73 (`time`) |
 | Libraries | 20 | 0 | 3 | 15 (`dsp-core`) |
-| Implementations | 38 | 2 | 2 | 3 |
-| Screens | 20 | 4 | 4 | 24 (`ui-kit`) |
+| Implementations | 37 | 2 | 2 | 3 |
+| Screens | 19 | 3 | 3 | 23 (`ui-kit`) |
+
+## Three repositories, not one
+
+| Repository | Holds | Studio depends on it by |
+|---|---|---|
+| **studio** (this plan) | the engine, every feature, the screens, the apps | |
+| **frame** | drawing, motion and themes: how anything looks | a pinned tag, from `ui-kit` only |
+| **app-shell** | the window, the dock, accounts, organisations, setlists and each song's files | a pinned tag, from the `studio` app only |
+
+Frame and the shell change for their own reasons and on their own schedule, and neither should be able to make the engine recompile. Each is depended on from one place, so a new Frame tag recompiles the screens and a new shell tag recompiles one app.
+
+**How Frame and the timeline divide the work.** The goal is one behaviour and any look. So the two never mix:
+
+- **Behaviour is Studio's, as pure functions.** What a press, a drag, a marquee or a razor cut *means* is `gesture::step` in `timeline-view`: plain values in, actions out, a test per gesture (built and measured in daw-lite). No theme can change it.
+- **Look is Frame's.** A screen never names a colour or a size. It says what each thing *is* and what state it's in ("a clip, selected, being dragged"), and a Frame theme decides how that's drawn.
+
+A theme that draws clips as tape reels and one that draws them as flat blocks get the same marquee, the same snapping and the same undo, because none of that is in a theme.
+
+## Folders: by feature
+
+Yes to `features/`. A feature's contract, its engine and its screen sit in one folder, so the work on a feature is in one place and has one owner:
+
+```text
+foundation/            time, processor, audio, midi, dmx, video, param, presence
+features/
+  reverb/              reverb-params   reverb        reverb-face
+  mix/                 mix             mixer-engine  mixer-view
+  cue-items/           cue-item        cue-item-doc  cue-player   cue-lane
+  ...
+apps/                  engine, studio, studio-web, studio-mcp, stage-viz, the plug-in bundles
+```
+
+What changes from the old `features/` is that a folder no longer says what a crate may depend on. Each crate declares its kind (`contract`, `implementation`, `screen`…) in its manifest and the check enforces the table above. That's the piece the old layout lacked: `features/` kept related code together, and nothing kept a screen from depending on DSP.
+
+`foundation/` is separate on purpose. Those eight contracts belong to no feature and are the ones that must hardly ever change.
+
+## The full feature list
+
+Every feature Studio has today, as a folder. "In the plan" means its crates are in `graph.txt` and the picture; the rest follow the same shape and are listed so nothing is forgotten.
+
+| Area | Features | In the plan |
+|---|---|---|
+| **The project** | transport, tempo-map, tracks, items (with takes and the lane trait), timeline, routing, mix, fx-chain, automation, markers, recording, media (with peaks), project (the document), project-import (REAPER and DAWproject files) | all |
+| | editing tools (hit placement, drum editing, comping, take ranking), stretch markers, groups, render and bounce | to add |
+| **Item kinds** | audio-items, midi-items (with the MIDI editor), chart-items (with the guide), cue-items, video-items | all |
+| **The engine** | engine-graph (scheduling, delay compensation, devices, meters), plugin-hosting (CLAP in, our processors out as plug-ins) | all |
+| **Sound** | dsp (shared maths, resampling), stretch, reverb, eq, comp (compressor, limiter, gate), delay | all |
+| | saturate, modulation, pitch (shift, tune, unison), level, mic, trigger, align, multiband, transient, analyzer | to add, one folder each, same three crates as reverb |
+| **Instruments** | sampler (with libraries that describe themselves), rigs (amp-sim, synth, keys) | all |
+| | drums and e-kit, fretted, orchestra and horn libraries, neural amp models, rig browser, performance store | to add |
+| **Music** | charts (the chart contract, the `.kf` language, engraving, Finale import, the chart screen) | all |
+| | lyrics, chart analysis | to add |
+| **Lighting** | lighting (fixtures, shows, colour, beams, effects, the show player, Daslight import, the programmer screen), dmx-out | all |
+| | fixture profiles, the rig patch | to add |
+| **Analysis** | hits and pitch detection (inside dsp) | all |
+| **Working together** | session (frames, presence, carriers, telemetry) | all |
+| | rooms, keeping another DAW's transport in sync | to add |
+| **Control** | every action over MCP (the `studio-mcp` app) | partly |
+| | control surfaces, key bindings, OSC, the command line | to add |
+| **Screens** | ui-kit, timeline, mixer, fx, MIDI editor, transport bar, charts, lighting, rigs | all |
+| | navigator | to add |
+
+That's 36 folders in the plan and about 25 to add. With every effect and instrument listed, expect roughly 200 crates.
+
+**Not in this repository**: Frame, the app shell (dock, setlists, songs, accounts), and REAPER.
+
+## Lighting: one engine, and the stage is its own program
+
+- **Cue data lives in the project**, like clips do. A cue on the timeline is an item of the cue kind, in the same shared document, edited by the same actions, undone the same way.
+- **Cue playback is a processor in the main engine.** `cue-player` and `show-player` run in the same graph as audio, on the same clock, so a cue lands on the same frame as the downbeat it's written on. A second lighting engine would have to be kept in time with the first, which is the problem this removes.
+- **The 3D stage is a separate program.** `stage-viz` is 33,000 lines on a renderer of another 41,000. It needs two things: the DMX being sent, and the patch. So it *receives DMX the way a real fixture would* (Art-Net or sACN from `dmx-out`), and reads the patch from the session. It links no engine code, the engine links no renderer, it can run on another machine, and it can crash without stopping the show.
+
+That also answers "one engine or one per area": one. What gets its own binary is whatever is heavy and only *watches*.
+
+## REAPER
+
+Not in the plan. Studio has its own engine now, and the extension existed to borrow REAPER's. What stays is reading REAPER projects (`rpp`, in project-import), so old sessions open.
+
+If a REAPER bridge is ever wanted again, the layout makes it cheap: it's one implementation of the same contracts, in its own repository, and nothing here changes to allow it.
 
 ## What you asked for, and where it lands
 
@@ -61,7 +140,8 @@ The plan has 124 crates. What an edit recompiles:
 | Put chart data on tracks | new: `chart-item`, `chart-item-doc`, `guide-player`, `chart-lane` | the two assemblies and the apps. No existing crate is edited |
 | Put lighting cues on tracks | new: `cue-item`, `cue-item-doc`, `cue-player`, `cue-lane` | the same |
 | Add a DMX, video or any other processor | a crate implementing `processor` over the `dmx` or `video` contract | the engine assembly and binary |
-| Change what a track is | `track` | 109 → 45. A contract is wide by nature; see the open decisions |
+| Work on the 3D stage | `stage-viz`, its own program | nothing else |
+| Change what a track is | `track` | 109 → 42. A contract is wide by nature; see the open decisions |
 
 ## The four ideas underneath
 
@@ -111,34 +191,63 @@ The graph today didn't get wide on purpose. It got wide one reasonable-looking d
 | `session-sync`, `live-doc`, `room` | `session`, `doc-kit`, `project-doc`, and the carriers |
 | `daw-view-kit`, `daw-ui`, the views | `ui-kit`, `lane`, `timeline-view`, `mixer-view`, `fx-view`, `midi-editor` |
 | `dawfile-reaper`, `session-format` | `rpp`, `dawproject`, `project-import` |
-| `daw-reaper`, `reaper-input`, `daw-bridge` | `reaper-bridge`: the same contracts, implemented by REAPER |
+| `daw-reaper`, `reaper-input`, `daw-bridge`, the REAPER extension | not ported. `rpp` keeps REAPER projects opening |
+| `ignition-viz` | `stage-viz`, its own program |
+| `frame`, the dock, setlists, songs, accounts | their own repositories |
 
-Not placed yet: `frame` (89,429 lines), the analysis crates beyond `hits` and `pitch-detect`, and the app shell with setlists and songs.
 
-## A way to do it
+## Port or rewrite?
 
-Not a big bang. Each step leaves something that runs.
+Both, and the line between them is clear: **write the skeleton, port the organs.**
 
-1. **Foundation and one vertical slice**: `time`, `processor`, `audio`, `track`, `item`, `audio-item` and its player, `transport`, `graph-engine`, the engine assembly and binary. It plays a file. The layout check and the budget test are in CI from the first commit.
-2. **The document and one screen**: `project-doc`, `session`, `timeline-view`, `audio-lane`. Two windows edit one project.
-3. **One effect, all the way**: `reverb-params`, `reverb`, `reverb-face`, `fx-chain`, `fx-host`, and the same crate as a plug-in. This is the pattern every other effect copies.
-4. **A second item kind**: MIDI, to prove a kind is added without editing step 1.
-5. **Everything else, one area at a time**, in whatever order the work needs: the rest of the effects, the sampler, lighting with the cue kind, charts with the chart kind, video, project import, REAPER.
+| | Do | Why |
+|---|---|---|
+| **The skeleton**: foundation contracts, the project contracts, the processor graph, the document, the assemblies, the checks | **write new** | This is where today's shape is wrong: a process-wide instance, a facade, one crate per layer. Porting it would port the problem. It's also small: a few thousand lines |
+| **The organs**: every DSP algorithm, the stretchers, the sampler's voices, the lighting effects, colour and beams, the chart language, the engraver, the file formats | **port** | About a million lines of code that's correct because it's been measured against references. Rewriting it buys nothing. Porting is moving it into a crate that's allowed fewer dependencies and giving it the `processor` edge |
+| **The middle**: `engine-*`, the orchestration in `daw-standalone`, the view kits | **rewrite, with the old code open** | The logic is right and the wiring is the problem. Rules move into contracts as pure functions; the wiring isn't needed any more |
 
-Porting is mostly moving code into the crate the table above names. The algorithms, the sampler, the lighting engine and the file formats are libraries and implementations already in spirit; what changes is what they're allowed to depend on.
+Two things make the ports safe:
+
+- **Port the tests first.** The sampler has null tests against Kontakt, and the effects have reference renders. A ported crate isn't done when it compiles, it's done when its old tests pass in the new place.
+- **A reference render.** Keep the old Studio building. For any project, render it in both and compare. That's the test for the whole engine, and it exists from the day the new one makes sound.
+
+## Step by step
+
+Each step ends with something that runs and a number to check. The old Studio keeps working throughout.
+
+| Step | Build | Mostly | It's done when |
+|---|---|---|---|
+| 0 | The workspace, `cargo xtask layout`, the recompile budget test, `cargo xtask new`, telemetry, CI | new | CI fails on a disallowed edge and on an implementation that recompiles more than three crates |
+| 1 | `time`, `processor`, `audio`; `transport` and its engine; `engine-graph` with a sound card; the engine binary; actions over HTTP and MCP | new | It plays a click, `play` and `seek` work from the command line, and every processor reports its load |
+| 2 | `tracks`, `items`, `audio-items` and their player; `media`; `project` (the document); `project-import` | new, plus ports: `rpp`, sample reading, peaks | A real REAPER project plays, and nulls against the old engine's render |
+| 3 | `session`; `ui-kit` on Frame; `timeline` with the lane trait; `audio-lane`; the transport bar; the `studio` app | new, on daw-lite's session and gestures | Two windows edit one project, and moving the pointer re-renders nothing but the pointer |
+| 4 | `mix`, `routing`, `fx-chain`, `automation`, plug-in hosting; **one effect all the way** (reverb: parameters, sound, panel, and as a plug-in) | new, plus port: the reverb algorithms | Editing the reverb recompiles three crates, and its old reference renders pass |
+| 5 | The other effects | ports | One folder each, in parallel: every one is the reverb's three crates again |
+| 6 | `midi-items`, MIDI devices, the MIDI editor; the sampler with self-describing libraries; the rigs | new edges, ported voices and models | The Kontakt null tests pass in the new place |
+| 7 | `recording`, takes and comping, `stretch` and play rate, the editing tools | ports of the algorithms | A take recorded in one window appears in the other |
+| 8 | `charts` and `chart-items` with the guide | ports: the chart language, the engraver, Finale import | A chart follows the playhead and the guide speaks on time |
+| 9 | `lighting`, `cue-items`, `dmx-out`; `stage-viz` as its own program | ports: effects, colour, beams, Daslight import | A cue fires on the frame of its downbeat, and the stage shows it from another machine |
+| 10 | `video-items` | new | Video stays in sync through a seek |
+
+Steps 0 to 4 are the skeleton and should be done in order, by few hands. After step 4 the pattern for everything else exists, and steps 5 to 10 can run side by side: they touch different folders and none of them edits the skeleton.
+
+Studio is usable as a DAW after step 7.
 
 ## To decide together
 
-1. **Where track ids live.** `item` depends on `track` for the id, which makes `track` recompile 45 crates. A tiny `ids` contract would cut that to about 20 and make `ids` the crate nobody may touch. Which is worse?
-2. **One engine assembly, or one per area?** One is simple. A separate lighting assembly and binary would let a lighting edit skip the audio engine's link.
-3. **How finely to split sound.** One crate per family (`reverb`), or per algorithm (`reverb-plate`, `reverb-hall`)? Per family is 16 crates; per algorithm is nearer 60.
-4. **Loading processors at run time.** If each effect also builds as a plug-in the engine loads, editing a reverb recompiles the reverb and nothing else, with no relink. Worth it for the edit loop, or more machinery than it saves?
-5. **Where `frame` and the app shell belong**, and whether they stay in this repository.
-6. **Play rate.** The plan puts the rate on `item` (any kind can be stretched in time) and the audio work behind the `stretch` contract. Is rate a property of every item, or only of audio and video?
+Decided: Frame and the app shell are their own repositories; folders are by feature; one engine, with the stage as its own program; REAPER is out.
+
+Still open:
+
+1. **Where track ids live.** `item` depends on `track` for the id, which makes `track` recompile 42 crates. A tiny `ids` contract would cut that roughly in half and make `ids` the crate nobody may touch. Which is worse?
+2. **How finely to split sound.** One crate per family (`reverb`), or per algorithm (`reverb-plate`, `reverb-hall`)? Per family is 16 folders; per algorithm is nearer 60.
+3. **Loading processors at run time.** If each effect also builds as a plug-in the engine loads, editing a reverb recompiles the reverb and nothing else, with no relink. Worth it for the edit loop, or more machinery than it saves?
+4. **Play rate.** The plan puts the rate on `item` (any kind can be stretched in time) and the audio work behind the `stretch` contract. Is rate a property of every item, or only of audio and video?
+5. **Setlists and songs** are in the shell's repository in this plan. The engine still has to open "the next song". Is that the shell handing the engine a project, or does the engine know what a setlist is?
 
 ## What this doesn't fix
 
 - **Link time.** Each binary still links everything it uses. Two binaries and a fast linker are the answer, not the graph.
 - **Contracts are still wide.** `time` recompiles 76 crates and `track` 45. That's what being depended on means. The defence is that they're small and rarely change.
 - **A macro crate is the widest of all.** Editing `architect-macros` recompiles every crate that uses a macro (measured in daw-lite: 13 of 20).
-- **More crates is more manifests.** 124 here, and probably 200 once every effect and instrument is listed. The generator and the layout check are what make that bearable.
+- **More crates is more manifests.** 121 here, and about 200 once every effect and instrument is listed. The generator and the layout check are what make that bearable.

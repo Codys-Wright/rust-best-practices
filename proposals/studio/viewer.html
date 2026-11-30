@@ -85,12 +85,16 @@
   <h2>What an edit recompiles, by kind of crate</h2>
   <div class="scroll"><table id="kinds"></table></div>
 
+  <h2>Folders: one per feature</h2>
+  <p>A feature's contract, engine and screen sit together. The kind of each crate is checked, not implied by where it is. Click a name to pick it above.</p>
+  <div class="scroll"><table id="folders"></table></div>
+
   <h2>The one rule: what each kind may depend on</h2>
   <div class="scroll"><table id="rules"></table></div>
 </div>
 <script>
 const DATA = /*DATA*/null;
-const { order, crates } = DATA;
+const { order, crates, folders } = DATA;
 
 // Top of the picture depends on the bottom of it.
 const LAYERS = [
@@ -118,6 +122,7 @@ const CHANGES = [
   { label: "Edit the sampler", pick: "sampler", today: 48, where: "sampler (77,520 lines)" },
   { label: "Edit shared DSP maths", pick: "dsp-core", today: 109, where: "dsp-core" },
   { label: "Edit a DMX output", pick: "dmx-artnet", today: 4, where: "ignition-dmx" },
+  { label: "Edit the 3D stage", pick: "stage-viz", today: 3, where: "ignition-viz (33,380 lines, with a vendored renderer of 41,215)" },
 ];
 
 const users = {};
@@ -206,7 +211,7 @@ function showDetail() {
   }
   const c = crates[picked];
   const head = el("div");
-  head.append(el("span", { class: "title" }, picked), el("span", { class: "kind" }, c.kind + " · " + c.area));
+  head.append(el("span", { class: "title" }, picked), el("span", { class: "kind" }, c.kind + " · " + c.folder + "/"));
   detail.append(head, el("div", { class: "what" }, c.what));
   const list = (label, names) => {
     const row = el("div", { class: "list" });
@@ -249,6 +254,20 @@ for (const [kind, title] of [...LAYERS].reverse()) {
   const row = el("tr");
   row.append(el("td", {}, title), el("td", { class: "n" }, String(names.length)), el("td", { class: "n" }, String(counts[0])), el("td", { class: "n" }, String(counts[counts.length >> 1])), el("td", { class: "n" }, String(counts[counts.length - 1])), el("td", {}, names[names.length - 1]));
   kinds.append(row);
+}
+const folderTable = document.getElementById("folders");
+folderTable.append(el("tr"));
+for (const h of ["Folder", "Crates"]) folderTable.rows[0].append(el("th", {}, h));
+for (const [folder, names] of Object.entries(folders)) {
+  const row = el("tr");
+  const cell = el("td", { class: "nodes" });
+  for (const n of names) {
+    const link = el("button", { class: "node", type: "button", title: crates[n].kind + ": " + crates[n].what }, n);
+    link.addEventListener("click", () => { pick(n, true); change = null; showVerdict(); graph.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    cell.append(link);
+  }
+  row.append(el("td", {}, folder + "/"), cell);
+  folderTable.append(row);
 }
 const rules = document.getElementById("rules");
 rules.append(el("tr"));

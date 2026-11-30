@@ -1,6 +1,7 @@
 # The proposed Studio crate graph. One crate per line:
 #   name | kind | area | depends on | what it is
 # Kinds: contract, library, impl, assembly, ui, app.
+# Lines starting with @ say which folder each crate lives in.
 # `python3 build.py` checks every edge against the layout rules, prints what
 # each crate rebuilds, and writes graph.html. Edit this file to change the plan.
 
@@ -122,22 +123,20 @@ dmx-artnet | impl | lighting | dmx | DMX out over Art-Net and sACN
 dmx-usb | impl | lighting | dmx | DMX out over USB interfaces
 daslight-import | library | lighting | show fixture | Daslight shows in
 lighting-view | ui | lighting | show fixture ui-kit | Cue lists and the programmer
-stage-viz | ui | lighting | fixture show beams | The 3D stage
 
-# ── files and other hosts ──
+# ── files ──
 rpp | library | files | | REAPER project files: read and write
 dawproject | library | files | | DAWproject files: read and write
 project-import | impl | files | rpp dawproject track item take audio-item midi-item fx-chain tempo-map marker routing mix | Turns a foreign project into actions on ours
-reaper-bridge | impl | files | track item take transport tempo-map marker fx-chain mix routing | The same contracts, implemented by a running REAPER
 
 # ── assemblies: the only crates that name an implementation ──
 studio-engine | assembly | apps | graph-engine transport-engine mixer-engine fx-host automation-engine recorder clap-host audio-device midi-device media-store peak-cache project-doc audio-item-doc midi-item-doc chart-item-doc cue-item-doc video-item-doc audio-item-player midi-item-player guide-player cue-player video-player stretch-pv stretch-hq reverb eq comp delay meter sampler amp-sim synth keys show-player dmx-artnet dmx-usb project-import session telemetry | Builds the engine: every implementation, every item kind, every processor, wired once
-studio-screens | assembly | apps | timeline-view mixer-view fx-view midi-editor transport-bar chart-view lighting-view stage-viz rig-view audio-lane midi-lane chart-lane cue-lane video-lane reverb-face eq-face comp-face delay-face session | Builds the screens: every view, every lane, every panel, registered once
+studio-screens | assembly | apps | timeline-view mixer-view fx-view midi-editor transport-bar chart-view lighting-view rig-view audio-lane midi-lane chart-lane cue-lane video-lane reverb-face eq-face comp-face delay-face session | Builds the screens: every view, every lane, every panel, registered once
 fx-plugins | assembly | apps | reverb reverb-face eq eq-face comp comp-face delay delay-face plugin-shell | Our effects as CLAP and VST3 bundles
 signal-plugin | assembly | apps | sampler amp-sim synth keys rig-view plugin-shell | The instruments as a plug-in
 
 # ── screens: they depend on contracts, never on an implementation ──
-ui-kit | ui | screens | | Widgets and the theme. No domain in it
+ui-kit | ui | screens | | Widgets, drawn through Frame (its own repository), so a theme can restyle everything. No domain in it
 timeline-view | ui | screens | track item take marker tempo-map transport time lane presence ui-kit | The arrangement: tracks, lanes, playhead, selections
 mixer-view | ui | screens | mix routing fx-chain param track ui-kit | Channel strips
 fx-view | ui | screens | fx-chain param ui-kit | A chain, and a generic panel for any processor's parameters
@@ -149,5 +148,42 @@ studio | app | apps | studio-screens gossip-link telemetry | The desktop app
 studio-web | app | apps | studio-screens ws-link | The same screens in a browser
 engine | app | apps | studio-engine gossip-link ws-link telemetry | The engine process: audio, MIDI, DMX and video out
 studio-mcp | app | apps | telemetry | Every action, for an agent
-reaper-host | assembly | apps | reaper-bridge session | The engine's contracts, served by a running REAPER
-reaper-extension | app | apps | reaper-host studio-screens | Studio's screens inside REAPER
+stage-viz | app | apps | dmx fixture show beams session ws-link | The 3D stage, as its own program: it receives DMX like any fixture would, and reads the patch from the session
+
+# ── folders: by feature. A feature's contract, engine and screen sit together ──
+@ foundation: time processor audio midi dmx video param presence
+@ features/transport: transport transport-engine transport-bar
+@ features/tempo-map: tempo-map
+@ features/tracks: track
+@ features/items: item take lane
+@ features/timeline: timeline-view
+@ features/routing: routing
+@ features/mix: mix mixer-engine mixer-view
+@ features/fx-chain: fx-chain fx-host fx-view
+@ features/plugin-hosting: clap-host plugin-shell
+@ features/automation: automation automation-engine
+@ features/markers: marker
+@ features/recording: recording recorder
+@ features/media: media media-store peak-cache
+@ features/project: project project-doc doc-kit
+@ features/project-import: project-import rpp dawproject
+@ features/audio-items: audio-item audio-item-doc audio-item-player audio-lane
+@ features/midi-items: midi-item midi-item-doc midi-item-player midi-lane midi-editor
+@ features/chart-items: chart-item chart-item-doc guide-player chart-lane
+@ features/cue-items: cue-item cue-item-doc cue-player cue-lane
+@ features/video-items: video-item video-item-doc video-player video-lane
+@ features/engine-graph: graph-engine audio-device midi-device meter
+@ features/dsp: dsp-core resample hits pitch-detect
+@ features/stretch: stretch stretch-pv stretch-hq
+@ features/reverb: reverb-params reverb reverb-face
+@ features/eq: eq-params eq eq-face
+@ features/comp: comp-params comp comp-face
+@ features/delay: delay-params delay delay-face
+@ features/sampler: sampler-library sampler-core sampler
+@ features/rigs: rig amp-sim synth keys rig-view
+@ features/charts: chart keyflow-lang engraver musx chart-view
+@ features/lighting: fixture show colour beams light-effects show-player daslight-import lighting-view
+@ features/dmx-out: dmx-artnet dmx-usb
+@ features/session: session gossip-link ws-link telemetry
+@ features/ui-kit: ui-kit
+@ apps: studio studio-web engine studio-mcp stage-viz studio-engine studio-screens fx-plugins signal-plugin
