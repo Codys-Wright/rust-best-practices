@@ -41,6 +41,7 @@ pub fn heading(songs: &dyn Songs, id: u64) -> Result<String, SongError> {
 - [Error Management](/error-management/): the two kinds of error, and how to create, combine, recover from and show one.
 - [Services](/services/): defining a service, what it needs, and how the app builds them all in one place.
 - [Observability](/observability/): logs, traces and metrics, so every claim about the code can be measured.
+- [Testing](/testing/): what each kind of crate owes, conformance tests, porting tests first, and keeping it all fast.
 - [Real-time](/real-time/): code with a deadline, and getting its state to a UI, OSC and MIDI without polling.
 - [Actions](/actions/): one list of everything the app can do, run the same way by the UI, the CLI and an agent.
 - [State](/state/): the kinds of state (Document, Presence, Room, Device and the rest), and how undo works.

@@ -121,7 +121,12 @@ Read: `observability/performance.md`.
 
 ## Tests
 
-- Does every rule have a test with plain values, every consumer a test against a fake, every gesture a test of its pure function?
+- Does each crate have the tests its kind owes (the table in `testing/_index.md`): rules with plain values, consumers against fakes, gestures as pure functions, processors by hand with the allocator counting?
+- Does every implementation of a contract, fakes included, run the same **conformance** tests?
+- For a port: were the old tests ported first, and does the crate have at least the tests it had?
+- Was each new check seen to **fail** once, for the right reason?
 - Does anything shared by several devices have a convergence test with lost messages?
 - Do the tests run without sleeps, devices or a network, in seconds?
 - In a docs page: does every quoted excerpt start with `// path/to/file` and match that file word for word? Check: `cargo test --manifest-path docs/tests/Cargo.toml`.
+
+Read: `testing/_index.md`.
