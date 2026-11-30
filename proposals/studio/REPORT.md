@@ -1,6 +1,6 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-11-30, 13:10 UTC (05:10 on thebattleship): step 0, the spike and conformance are verified and merged; step 1 has started.
+Kept current by the orchestrator. Last updated: 2026-11-30, 13:25 UTC (05:25 on thebattleship): the first port (music) is verified and merged.
 
 ## Where things stand
 
@@ -28,7 +28,9 @@ The skeleton's first pieces are verified and merged: the workspace with its layo
 | Conformance tests in daw-lite | **done, verified, merged into `studio-rewrite`** | I re-ran in the dev shell: daw-lite 87 tests passed, 0 failed; clippy all targets clean; `cargo xtask layout` passes (26 crates); the docs excerpt test passes (160) |
 | Parity inventory | **all 5 slices in and merged** (`parity/project.md`, `dsp.md`, `instruments.md`, `music-lighting.md`, `screens.md`) | each slice's line total re-counted by me with `count.py` and equal; the five sum to 1,361,313 of old Studio's 1,361,314 |
 | `PARITY.md`: one row per feature, from the five slices; the plan corrected for what they found | in progress (1 worker, thebattleship) | not verified |
-| Port: music (keyflow, chord charts, engraver, `kf`) into `features/music/` | in progress (1 worker, thebattleship), moved as is | not verified |
+| Port: music into `features/music/` and `apps/kf`, `apps/keyflow-lsp` | **moved, verified, merged into `rewrite` (`3680305`)**. Not a parity row closed: see below | I ran `just ci` at the branch head: exit 0; 2,664 tests passed, 0 failed, 75 ignored (every one ignored in the old code too); layout passes after the merge |
+| Port: dsp algorithms (`dsp-core` and the effect families) into `features/dsp/`, as libraries, with the deleted tests restored | in progress (1 worker, thebattleship) | not verified |
+| Port: lighting libraries into `features/lighting/` | in progress (1 worker, airlock) | not verified |
 | Reference baseline: the deleted dsp golden tests restored and run against the old code | in progress (1 worker, airlock) | not verified |
 | 2 to 10 | not started (music, part of step 8, is being moved early because it needs nothing from the skeleton) | |
 
@@ -38,7 +40,12 @@ The skeleton's first pieces are verified and merged: the workspace with its layo
 
 | Feature | Old lines | New lines | Tests | State |
 |---|---|---|---|---|
-| (none yet) | | | | |
+| music: chord charts, keyflow language, engraver, lyrics, lyric alignment, finale import, `kf`, `keyflow-lsp` | about 110,600 moved | 94,753 | 2,667 written, 2,664 passing, 75 ignored as before | **moved and green; parity not yet shown** |
+
+About the music row, so it isn't read as more than it is:
+- **The line drop is mostly formatting.** The rewrite formats at width 140 and old Studio at 100; the worker diffed the engraver and found the same files about 5,000 lines shorter from that alone. The code was moved, not simplified. Old and new must be formatted the same way before any "fewer lines" number means anything; until `count.py` does that, treat the new-lines column as unadjusted.
+- **Why it isn't a closed parity row**: the inventory says the engraver needs goldens made from the old engraver before layout parity is more than "the old tests pass" (it has 5 image goldens); `orchestra` and `keyflow-annotate` (3,338 lines, 17 tests) wait for the instruments port; 5 tests and `kf`'s `.rpp` export wait for the REAPER file reader.
+- Removed as dead, with evidence: 893 never-compiled lines in `keyflow-proto`, the unused `rpc` traits, the re-export facade. `chord-chart` is a library, not a contract, until its model is split from its lexer.
 
 Counted with `python3 proposals/studio/count.py <dir>` (the `code` column: non-blank, non-comment Rust lines outside tests).
 
@@ -190,8 +197,8 @@ All reversible.
 
 | Host | Threads started | Stopped by me | Running now |
 |---|---|---|---|
-| thebattleship | 8 | 0 | 4 |
-| airlock | 3 | 0 | 2 |
+| thebattleship | 9 | 0 | 4 |
+| airlock | 4 | 0 | 2 |
 | voyager | 2 | 0 | 2 |
 
 All workers are `claude-opus-5-5`; effort `high` for step 0, the spike and conformance, `medium` for the inventories.
