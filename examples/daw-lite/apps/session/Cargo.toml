@@ -12,7 +12,10 @@ kind = "assembly"
 timeline.workspace = true
 timeline-doc.workspace = true
 transport.workspace = true
+telemetry.workspace = true
 loro.workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
+rmp-serde.workspace = true
+serde_bytes.workspace = true
 tracing.workspace = true

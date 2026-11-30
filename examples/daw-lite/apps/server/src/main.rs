@@ -34,16 +34,15 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{Stream, wrappers::WatchStream};
 use transport::{TransportAction, TransportError, TransportState, Update};
 use assembly::{ClipPlayerController, Meter, TransportController};
+use telemetry::metric;
 use tracing::Instrument;
-
-mod telemetry;
 
 const SAMPLE_RATE: u32 = 48_000;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     // Kept until `main` returns: dropping it sends what's still queued.
-    let _telemetry = telemetry::init("daw-engine").map_err(std::io::Error::other)?;
+    let _telemetry = telemetry::setup::init("daw-engine").map_err(std::io::Error::other)?;
     let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.into());
 
     let engine = assembly::start(assembly::Config {
@@ -85,8 +84,7 @@ async fn main() -> std::io::Result<()> {
     // Native apps join over gossip. The engine starts the session there.
     let reach = match var("DAW_REACH", "internet").as_str() {
         "off" => None,
-        "local" => Some(Reach::Local),
-        _ => Some(Reach::Internet),
+        chosen => Some(chosen.parse::<Reach>().map_err(std::io::Error::other)?),
     };
     if let Some(reach) = reach {
         match gossip_link::join(&var("DAW_SESSION", "daw-lite"), &[], reach).await {
@@ -126,14 +124,14 @@ async fn report_audio(meters: Arc<Vec<Meter>>, clips: ClipPlayerController) {
                 ($level:ident) => {
                     tracing::$level!(
                         processor = meter.name,
-                        monotonic_counter.processor_blocks = now.blocks - before.blocks,
-                        monotonic_counter.processor_blocks_over_budget = now.over_budget - before.over_budget,
-                        gauge.processor_load_percent = now.load_percent,
-                        gauge.processor_peak_load_percent = now.peak_load_percent,
-                        gauge.processor_block_p50_us = now.p50_micros,
-                        gauge.processor_block_p99_us = now.p99_micros,
-                        gauge.processor_block_max_us = now.max_micros,
-                        gauge.processor_latency_frames = meter.latency_frames,
+                        { metric::PROCESSOR_BLOCKS } = now.blocks - before.blocks,
+                        { metric::PROCESSOR_BLOCKS_OVER_BUDGET } = now.over_budget - before.over_budget,
+                        { metric::PROCESSOR_LOAD_PERCENT } = now.load_percent,
+                        { metric::PROCESSOR_PEAK_LOAD_PERCENT } = now.peak_load_percent,
+                        { metric::PROCESSOR_BLOCK_P50_US } = now.p50_micros,
+                        { metric::PROCESSOR_BLOCK_P99_US } = now.p99_micros,
+                        { metric::PROCESSOR_BLOCK_MAX_US } = now.max_micros,
+                        { metric::PROCESSOR_LATENCY_FRAMES } = meter.latency_frames,
                         "processor report"
                     )
                 };
@@ -141,7 +139,7 @@ async fn report_audio(meters: Arc<Vec<Meter>>, clips: ClipPlayerController) {
             if meter.name == "audio thread" { report!(info) } else { report!(debug) }
             *before = now;
         }
-        tracing::debug!(gauge.clips_sounding = clips.sounding(), "playback");
+        tracing::debug!({ metric::CLIPS_SOUNDING } = clips.sounding(), "playback");
     }
 }
 
@@ -180,7 +178,7 @@ struct Hub {
 
 impl Hub {
     fn new(transport: TransportController, clips: ClipPlayerController) -> Self {
-        Self { session: Arc::new(Mutex::new(Session::new(1, "engine"))), relay: broadcast::channel(1024).0, transport, clips, connections: Arc::default() }
+        Self { session: Arc::new(Mutex::new(Session::new(1))), relay: broadcast::channel(1024).0, transport, clips, connections: Arc::default() }
     }
 }
 
@@ -198,7 +196,7 @@ impl Hub {
             Some(Frame::Action(action)) => match self.transport.execute(action) {
                 Ok(()) => Vec::new(),
                 Err(refused) => {
-                    tracing::warn!(monotonic_counter.actions_refused = 1_u64, reason = %refused, "refused");
+                    tracing::warn!({ metric::ACTIONS_REFUSED } = 1_u64, reason = %refused, "refused");
                     vec![Frame::Refused(refused)]
                 }
             },
@@ -210,9 +208,9 @@ impl Hub {
                 let timeline = session.timeline();
                 self.clips.follow(&timeline);
                 tracing::info!(
-                    monotonic_counter.document_changes = 1_u64,
-                    histogram.document_change_bytes = bytes.len() as u64,
-                    gauge.timeline_clips = timeline.clips().len() as u64,
+                    { metric::DOCUMENT_CHANGES } = 1_u64,
+                    { metric::DOCUMENT_CHANGE_BYTES } = bytes.len() as u64,
+                    { metric::TIMELINE_CLIPS } = timeline.clips().len() as u64,
                     from,
                     "document changed"
                 );
@@ -232,25 +230,28 @@ impl Hub {
             Some(Frame::Perf(perf)) => {
                 tracing::debug!(
                     platform = %perf.platform,
-                    histogram.ui_fps = perf.fps(),
-                    histogram.ui_frame_ms = perf.frame_ms,
-                    histogram.ui_frame_p99_ms = perf.frame_p99_ms,
-                    histogram.ui_frame_max_ms = perf.frame_max_ms,
-                    monotonic_counter.ui_frames = u64::from(perf.frames),
-                    monotonic_counter.ui_long_frames = u64::from(perf.long_frames),
-                    monotonic_counter.ui_renders = u64::from(perf.renders),
-                    monotonic_counter.ui_messages_in = u64::from(perf.messages_in),
+                    { metric::UI_FPS } = perf.fps(),
+                    { metric::UI_FRAME_MS } = perf.frame_ms,
+                    { metric::UI_FRAME_P99_MS } = perf.frame_p99_ms,
+                    { metric::UI_FRAME_MAX_MS } = perf.frame_max_ms,
+                    { metric::UI_FRAMES } = u64::from(perf.frames),
+                    { metric::UI_LONG_FRAMES } = u64::from(perf.long_frames),
+                    { metric::UI_RENDERS } = u64::from(perf.renders),
+                    { metric::UI_MESSAGES_IN } = u64::from(perf.messages_in),
                     "screen report"
                 );
                 Vec::new()
             }
             // Presence is only passed on. The engine keeps none.
             Some(Frame::Presence(_)) => {
-                tracing::trace!(monotonic_counter.presence_frames = 1_u64, "presence");
+                tracing::trace!({ metric::PRESENCE_FRAMES } = 1_u64, "presence");
                 let _ = self.relay.send((from, bytes.to_vec()));
                 Vec::new()
             }
-            _ => Vec::new(),
+            // Only the engine sends these. One coming in is ignored.
+            Some(Frame::Transport(_) | Frame::Refused(_)) => Vec::new(),
+            // Bytes that aren't a frame are dropped.
+            None => Vec::new(),
         }
     }
 
@@ -311,7 +312,7 @@ async fn link(upgrade: WebSocketUpgrade, State(hub): State<Hub>) -> Response {
 async fn serve_link(socket: WebSocket, hub: Hub) {
     let me = hub.connections.fetch_add(1, Ordering::Relaxed);
     tracing::Span::current().record("connection", me);
-    tracing::info!(counter.connections_open = 1_i64, "connected");
+    tracing::info!({ metric::CONNECTIONS_OPEN } = 1_i64, "connected");
     let (mut out, mut incoming) = socket.split();
     let (reply, mut replies) = mpsc::unbounded_channel::<Vec<u8>>();
 
@@ -343,5 +344,5 @@ async fn serve_link(socket: WebSocket, hub: Hub) {
         }
     }
     writer.abort();
-    tracing::info!(counter.connections_open = -1_i64, "disconnected");
+    tracing::info!({ metric::CONNECTIONS_OPEN } = -1_i64, "disconnected");
 }

@@ -11,10 +11,13 @@ The goal of the layout is that a change has **one obvious place**, the compiler 
 
 | You want | You write | In | You don't touch |
 |---|---|---|---|
-| Something new people can do to the document (split a clip) | a variant, one arm of the rule, one arm that writes it | `timeline`, `timeline-doc` | the session, the engine, the browser app, the desktop app, the network |
+| Something new people can do to the document (split a clip) | a variant and one arm of the rule | `timeline` | how it's stored, the session, the engine, the browser app, the desktop app, the network |
 | Something new the engine can do (set the tempo) | a variant and one arm of the rule | `transport` | the command line and MCP (they list actions from the schema), the engine's routes |
 | Something new people see of each other (a marquee) | a field on `Presence`, and how it's drawn | `session`, `ui` | the engine, the network |
 | A new pointer tool | a variant of `Tool`, a shape, a line of CSS | `session`, `ui` | everything else |
+| A new gesture | a case in `gesture::step`, and its test | `ui` | the screen's components |
+| A new kind of message | a variant of `Frame` | `session` | the encoding, the carriers |
+| A new metric | a constant in the list of names, and a field on an event | `telemetry`, wherever it happens | the setup, the exporter |
 | Something new on the audio thread (play the clips) | a Controller/Processor pair | a new crate, three lines in `assembly`, one in the engine | the UI, the document, the network |
 | A new device to run on | a `Platform`: a clock, a frame timer, a connection | a new app crate (the desktop app is 98 lines) | the screen itself |
 | A new way to connect | something with a `send` and an `incoming` | a new carrier crate | the session, the UI |
@@ -61,16 +64,18 @@ let refused = timeline.apply(TimelineAction::SplitClip { id: ClipId(1), at_beats
 assert_eq!(refused, Err(TimelineError::NotInsideClip));
 ```
 
-**2. How it's stored** (`TimelineDoc::write`, in `timeline-doc`). Fix the first error and the compiler reports the same one here: one more arm, which writes the fields the action changes into the shared document. The rule isn't repeated. `execute` already runs `apply` before it writes anything.
-
-**3. The gesture** (`ui`). A handler builds the action and runs it:
+**2. The gesture** (`ui`, in `gesture::step`). The press that means "cut here" returns the action. It's a pure function, so the gesture has a test too:
 
 ```rust,ignore
-// apps/ui/src/lib.rs
-run(&[TimelineAction::SplitClip { id: clip.id, at_beats: (beats * 4.0).round() / 4.0, new_id: id }]);
+// apps/ui/src/gesture.rs
+Some(clip) if razor => {
+    outcome.actions.push(TimelineAction::SplitClip { id: clip.id, at_beats: (at.beats * RAZOR_SNAP).round() / RAZOR_SNAP, new_id: new_id() });
+}
 ```
 
-That's all three steps. What you got without writing it:
+That's both steps. What you got without writing it:
+
+- It's stored in the shared document, one field per fact, with no code written for it (see below).
 
 - It applies on your own screen in the same frame, and works offline.
 - Everyone else in the session gets it, in a browser or the desktop app, over a WebSocket or gossip.
@@ -80,6 +85,28 @@ That's all three steps. What you got without writing it:
 - A refused action comes back as a typed error, with a sentence a person can read.
 
 None of those are in the feature's code. They come from where the code is: see [Actions](/actions/), [Local-first Documents](/collaboration/documents/), [Undo](/state/undo/) and [Playing the Shared Document](/real-time/following-the-document/).
+
+## Why storing it needs no code
+
+An earlier version had a third step: an arm in `timeline-doc` that wrote each action's fields into the shared document. Every action was written twice, once as a rule and once as writes, and the two could drift.
+
+Now the document is written by comparing the timeline before and after the rule ran:
+
+```rust,ignore
+// examples/daw-lite/crates/timeline-doc/src/lib.rs
+pub fn execute_all(&mut self, actions: &[TimelineAction]) -> Result<Vec<u8>, TimelineError> {
+    // The contract's rule decides everything: whether the batch is
+    // allowed, and what the timeline is afterwards.
+    let before = self.view();
+    let after = actions.iter().try_fold(before.clone(), |timeline, action| timeline.apply(*action))?;
+    let version = self.doc.oplog_vv();
+    self.write(&before, &after).expect("an edit to our own document");
+    self.doc.commit();
+    Ok(self.changes_since(&version))
+}
+```
+
+`write` names no action. It adds clips that appeared, removes clips that went, and for the rest writes only the fields that changed, so two people editing different fields of one clip still both win. The field names (`track`, `start`, `length`) are constants used for both reading and writing.
 
 ## What the loop costs
 
@@ -133,7 +160,6 @@ just do seek beats=8
 Honest gaps, so nobody assumes they're solved:
 
 - **A new `TransportAction` isn't checked against the command line's list.** The list comes from the schema, and a variant the schema describes in an unusual shape would be skipped silently. A test that counts both would close it.
-- **Document fields are named twice**, once when written and once when read (`"start"`, `"length"`). A typo there is found by the convergence tests, not the compiler.
 - **Presence is one JSON value per person.** Fine at this size. At a hundred people it should send only the fields that changed.
 - **The engine holds the timeline in memory.** Restart it and browsers must reload; nothing is saved to disk yet.
 

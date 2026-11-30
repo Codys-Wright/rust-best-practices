@@ -29,7 +29,13 @@ static STARTED: OnceLock<Instant> = OnceLock::new();
 
 fn main() -> ExitCode {
     let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.into());
-    let reach = if var("DAW_REACH", "internet") == "local" { Reach::Local } else { Reach::Internet };
+    let reach: Reach = match var("DAW_REACH", "internet").parse() {
+        Ok(reach) => reach,
+        Err(why) => {
+            eprintln!("DAW_REACH: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
     STARTED.get_or_init(Instant::now);
 
     // An invite, from the environment or from the engine.

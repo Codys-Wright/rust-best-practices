@@ -8,13 +8,19 @@
 //!
 //! - **Document** (the clips): in the [`Session`]'s shared timeline, changed
 //!   only by actions. An action applies here at once and is sent to the rest.
-//! - **Presence** (pointers, tools, selections, marquees, drags in progress,
-//!   time selections): in the session, sent at a steady rate, never saved.
+//! - **Presence**: other people's in the session; our own in a signal here,
+//!   sent at a steady rate, never saved.
 //! - **Room** (the transport): mirrored from the engine.
-//! - **View** (the gesture this window is in the middle of): a local signal.
+//! - **View** (the gesture this window is in the middle of): see [`gesture`].
 //! - **Measurement** (frames per second, re-renders): counted here, shown on
 //!   the bottom line and sent to the engine, which reports it. See [`perf`].
+//!
+//! The session itself is not reactive state. What the screen *draws* from
+//! it is: the clips, and everyone else's presence, each in its own signal
+//! that changes only when its value does. So a pointer moving re-renders a
+//! pointer, not the screen.
 
+pub mod gesture;
 pub mod perf;
 
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
@@ -22,16 +28,16 @@ use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 use dioxus::prelude::*;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures_util::StreamExt;
+use gesture::{Gesture, Input, placed};
 use perf::FrameMeter;
-use session::{Frame, Perf, Presence, Session, Tool};
-use timeline::{Clip, ClipId, TRACKS, TimelineAction, TimelineError};
+use session::{Cursor, Drag, Frame, Marquee, Perf, Point, Presence, Session, TimeSpan, Tool};
+use timeline::{Clip, ClipId, TRACKS, Timeline, TimelineAction, TimelineError};
 use transport::{Micros, TransportAction, TransportError, TransportState, Update};
 
 const WIDTH: f64 = 800.0;
 const ROW: f64 = 44.0;
 const RULER: f64 = 25.0;
 const BEATS_PER_BAR: f64 = 4.0;
-const NEW_CLIP_BEATS: f64 = 4.0;
 /// Presence goes out at most once every this many frames: 30 times a second
 /// on a 60 Hz screen, however fast the pointer moves.
 const PRESENCE_EVERY_FRAMES: u32 = 2;
@@ -73,29 +79,19 @@ enum Refusal {
     Transport(#[from] TransportError),
 }
 
-/// View state: what this window's pointer is in the middle of.
-#[derive(Clone, Copy, PartialEq)]
-enum Gesture {
-    /// Dragging the selection, from this point (rows, beats).
-    Drag(f64, f64),
-    /// Drawing a marquee, from this corner.
-    Marquee(f64, f64),
-    /// Selecting time on the ruler, from this beat.
-    Time(f64),
+/// What the screen as a whole draws of our own presence: everything except
+/// where the pointer is, which changes far more often than any of this.
+#[derive(Clone, PartialEq)]
+struct Own {
+    hue: u16,
+    tool: Option<Tool>,
+    selected: Vec<ClipId>,
+    dragging: Option<Drag>,
+    marquee: Option<Marquee>,
+    time_selection: Option<TimeSpan>,
 }
 
-/// Where a clip is drawn for someone: moved along with their selection while
-/// they drag it. Used for our own clips, for other people's ghosts, and for
-/// the drop itself, so all three always agree.
-fn placed(clip: &Clip, by: &Presence, length: f64) -> (u32, f64) {
-    match by.dragging {
-        Some((tracks, beats)) if by.selected.contains(&clip.id) => (
-            (i64::from(clip.track) + i64::from(tracks)).clamp(0, i64::from(TRACKS) - 1) as u32,
-            (clip.start_beats + beats).clamp(0.0, (length - clip.length_beats).max(0.0)),
-        ),
-        _ => (clip.track, clip.start_beats),
-    }
-}
+type Others = Signal<Vec<(u64, Presence)>>;
 
 fn colour(hue: u16, lightness: u8) -> String {
     format!("hsl({hue} 70% {lightness}%)")
@@ -108,19 +104,43 @@ fn razor_held(e: &MouseEvent) -> bool {
 #[component]
 pub fn App() -> Element {
     let platform: Platform = use_context();
-    let (now, next_frame) = (platform.now_micros, platform.next_frame);
+    let (now, next_frame, peer) = (platform.now_micros, platform.next_frame, platform.peer);
     let out = use_hook(|| CopyValue::new(platform.send.clone()));
     let send = move |frame: Frame| {
+        // If the carrier has gone there's nobody left to tell.
         let _ = out.read().unbounded_send(frame.encode());
     };
 
-    let mut session = use_signal(|| Session::new(platform.peer, platform.name.clone()));
+    // The session, and a copy of its timeline for gestures to look things up in.
+    let mut session = use_hook(|| CopyValue::new(Session::new(peer)));
+    let mut timeline = use_hook(|| CopyValue::new(Timeline::default()));
+    // What's drawn from the session. Each changes only when its value does.
+    let mut clips = use_signal(Vec::<Clip>::new);
+    let mut others: Others = use_signal(Vec::new);
+    // Our own presence, and the gesture we're in the middle of.
+    let mut mine = use_signal(|| Presence::new(peer, platform.name.clone()));
+    let mut gesture = use_hook(|| CopyValue::new(None::<Gesture>));
+    let mut presence_changed = use_hook(|| CopyValue::new(false));
+
     let mut mirror = use_signal(|| None::<Mirror>);
     let mut refused = use_signal(|| None::<Refusal>);
-    let mut gesture = use_signal(|| None::<Gesture>);
-    let mut made = use_signal(|| 0u64);
-    let mut heartbeat = use_signal(|| 0u32);
-    let mut presence_changed = use_hook(|| CopyValue::new(false));
+    let mut made = use_hook(|| CopyValue::new(0u64));
+
+    // After anything that may have changed the session: update what's drawn
+    // from it, and only the parts that really changed.
+    let mut redraw = move || {
+        let (now_timeline, now_others) = {
+            let session = session.read();
+            (session.timeline(), session.others())
+        };
+        if clips.peek().as_slice() != now_timeline.clips() {
+            clips.set(now_timeline.clips().to_vec());
+            timeline.set(now_timeline);
+        }
+        if *others.peek() != now_others {
+            others.set(now_others);
+        }
+    };
 
     // Measurement. Not a signal: counting a render mustn't cause one.
     let mut meter = use_hook(|| CopyValue::new(FrameMeter::new(platform.kind, now())));
@@ -156,11 +176,15 @@ pub fn App() -> Element {
                             mirror.set(Some(Mirror { state: *state, clock_offset: *engine_now as f64 - now() }));
                         }
                         Frame::Refused(why) => refused.set(Some((*why).into())),
-                        _ => {}
+                        // The session takes these in, just below.
+                        Frame::Doc(_) | Frame::Presence(_) | Frame::Version(_) => {}
+                        // Only the engine acts on these.
+                        Frame::Action(_) | Frame::Perf(_) => {}
                     }
                 }
                 let replies = session.write().receive(frames);
                 replies.into_iter().for_each(send);
+                redraw();
             }
         }
     });
@@ -174,267 +198,139 @@ pub fn App() -> Element {
             }
             if presence_changed() {
                 presence_changed.set(false);
-                let frame = session.write().presence_frame();
-                send(frame);
+                send(session.read().presence_frame(&mine.peek()));
             }
         }
     });
 
-    // Now and then: repeat our presence (so newcomers see us), and say what
-    // we have (so anything that went missing is sent again).
+    // Now and then: repeat our presence (so newcomers see us), say what we
+    // have (so anything that went missing is sent again), and look again at
+    // who's here (so people who left disappear).
     use_future(move || async move {
         loop {
-            presence_changed.set(true);
+            send(session.read().presence_frame(&mine.peek()));
             send(session.read().version());
-            heartbeat += 1; // also re-renders, so people who left disappear
+            redraw();
             for _ in 0..HEARTBEAT_FRAMES {
                 next_frame().await;
             }
         }
     });
 
-    let _ = heartbeat();
-    let length = mirror().map_or(64.0, |m| m.state.length_beats);
-    let clips = session.read().timeline().clips().to_vec();
-    let me = session.read().me().clone();
-    let others = session.read().others();
+    // Memos: each changes when its value changes, not whenever its source is
+    // written. Moving the pointer writes `mine` and changes neither.
+    let own = use_memo(move || {
+        let me = mine.read();
+        Own { hue: me.hue, tool: me.tool(), selected: me.selected.clone(), dragging: me.dragging, marquee: me.marquee, time_selection: me.time_selection }
+    });
+    let selected_by_others = use_memo(move || others.read().iter().flat_map(|(_, person)| person.selected.iter().map(|id| (*id, person.hue))).collect::<Vec<_>>());
 
-    // Where the pointer is, in rows and beats. Nothing inside the tracks
-    // takes pointer events, so coordinates are always the tracks' own.
-    let at = move |e: &MouseEvent| {
-        let point = e.element_coordinates();
-        ((point.y / ROW).clamp(0.0, f64::from(TRACKS) - 0.001), (point.x / WIDTH * length).clamp(0.0, length))
-    };
-    let clip_at = move |rows: f64, beats: f64| {
-        let timeline = session.read().timeline();
-        timeline.clips().iter().rev().find(|c| c.track == rows as u32 && beats >= c.start_beats && beats < c.start_beats + c.length_beats).copied()
-    };
-    let mut present = move |change: &dyn Fn(&mut Presence)| {
-        if session.write().change_presence(change) {
-            presence_changed.set(true);
-        }
-    };
+    let length = mirror().map_or(64.0, |m| m.state.length_beats);
+    let (own, selected_by_others, clips_now) = (own(), selected_by_others(), clips());
+
     let mut run = move |actions: &[TimelineAction]| {
         if actions.is_empty() {
             return;
         }
         let done = session.write().execute_all(actions);
         match done {
-            Ok(frame) => send(frame),
+            Ok(frame) => {
+                send(frame);
+                redraw();
+            }
             Err(why) => refused.set(Some(why.into())),
         }
     };
     let mut new_id = move || {
-        made += 1;
-        ClipId((platform.peer << 20) | made())
+        let next = made() + 1;
+        made.set(next);
+        ClipId((peer << 20) | next)
     };
+    // Every pointer event goes through one pure function (see `gesture`).
+    // It changes the gesture and our presence, and says what should happen.
+    let mut handle = move |input: Input| {
+        let (mut me, mut current) = (mine.peek().clone(), gesture());
+        let outcome = gesture::step(&mut current, &mut me, &timeline.read(), length, input, &mut new_id);
+        gesture.set(current);
+        let changed = me != *mine.peek();
+        if changed {
+            mine.set(me);
+            presence_changed.set(true);
+        }
+        run(&outcome.actions);
+        if let Some(beats) = outcome.seek_beats {
+            send(Frame::Action(TransportAction::Seek { beats }));
+        }
+    };
+
+    // Where the pointer is, in rows and beats. Nothing inside the tracks or
+    // the ruler takes pointer events, so coordinates are always their own.
+    let point = move |e: &MouseEvent| {
+        let at = e.element_coordinates();
+        Point { row: (at.y / ROW).clamp(0.0, f64::from(TRACKS) - 0.001), beats: (at.x / WIDTH * length).clamp(0.0, length) }
+    };
+    let ruler_beats = move |e: &MouseEvent| (e.element_coordinates().x / WIDTH * length).clamp(0.0, length);
 
     rsx! {
         style { {CSS} }
         main {
             header {
                 h1 { "daw-lite" }
-                span { class: "people",
-                    span { class: "person", style: "background: {colour(me.hue, 45)}", "{me.name} (you)" }
-                    for (peer, person) in others.iter() {
-                        span { key: "{peer}", class: "person", style: "background: {colour(person.hue, 45)}", "{person.name}" }
-                    }
-                }
+                People { name: platform.name.clone(), hue: own.hue, others }
             }
 
             div { class: "stage",
                 // The ruler: click to seek, drag to select time.
                 div {
                     class: "ruler",
-                    onmousedown: move |e| gesture.set(Some(Gesture::Time(e.element_coordinates().x / WIDTH * length))),
-                    onmousemove: move |e| {
-                        let point = e.element_coordinates();
-                        let to = (point.x / WIDTH * length).clamp(0.0, length);
-                        let selecting = gesture();
-                        present(&|p| {
-                            // The ruler is above row 0, so its rows are negative.
-                            p.cursor = Some(((point.y - RULER) / ROW, to));
-                            p.tool = Tool::Time;
-                            if let Some(Gesture::Time(from)) = selecting
-                                && (to - from).abs() > 0.25
-                            {
-                                p.time_selection = Some((from.min(to).round(), from.max(to).round()));
-                            }
-                        });
-                    },
-                    onmouseup: move |e| {
-                        let to = e.element_coordinates().x / WIDTH * length;
-                        // A click (no real drag) seeks, and clears the time selection.
-                        if let Some(Gesture::Time(from)) = gesture.take()
-                            && (to - from).abs() <= 0.25
-                        {
-                            present(&|p| p.time_selection = None);
-                            send(Frame::Action(TransportAction::Seek { beats: to.clamp(0.0, length) }));
-                        }
-                    },
-                    onmouseleave: move |_| {
-                        gesture.set(None);
-                        present(&|p| p.cursor = None);
-                    },
+                    onmousemove: move |e| handle(Input::RulerMove { beats: ruler_beats(&e), down: (e.element_coordinates().y / (RULER - 1.0)).clamp(0.0, 1.0) }),
+                    onmousedown: move |e| handle(Input::RulerPress { beats: ruler_beats(&e) }),
+                    onmouseup: move |e| handle(Input::RulerRelease { beats: ruler_beats(&e) }),
+                    onmouseleave: move |_| handle(Input::RulerLeave),
                     for n in 0..(length / BEATS_PER_BAR) as usize {
                         div { class: "bar", style: "left: {n as f64 * BEATS_PER_BAR / length * 100.0}%", "{n + 1}" }
                     }
                 }
 
                 div {
-                    class: match me.tool {
-                        Tool::Razor => "tracks razoring",
-                        Tool::Move => "tracks moving",
-                        _ => "tracks",
+                    class: match own.tool {
+                        Some(Tool::Razor) => "tracks razoring",
+                        Some(Tool::Move) => "tracks moving",
+                        Some(Tool::Pointer) | None => "tracks",
                     },
                     style: "height: {ROW * f64::from(TRACKS)}px",
-                    onmousemove: move |e| {
-                        let (rows, beats) = at(&e);
-                        let (razor, moving) = (razor_held(&e), gesture());
-                        present(&|p| {
-                            p.cursor = Some((rows, beats));
-                            p.tool = match moving {
-                                _ if razor => Tool::Razor,
-                                Some(Gesture::Drag(..)) => Tool::Move,
-                                _ => Tool::Pointer,
-                            };
-                            match moving {
-                                Some(Gesture::Drag(from_rows, from_beats)) => {
-                                    p.dragging = Some((rows as i32 - from_rows as i32, (beats - from_beats).round()));
-                                }
-                                Some(Gesture::Marquee(from_rows, from_beats)) => p.marquee = Some(((from_rows, from_beats), (rows, beats))),
-                                _ => {}
-                            }
-                        });
-                    },
-                    onmousedown: move |e| {
-                        let (rows, beats) = at(&e);
-                        let hit = clip_at(rows, beats);
-                        let shift = e.modifiers().contains(Modifiers::SHIFT);
-                        if razor_held(&e) {
-                            // The razor: cut the clip under the pointer, on the quarter beat.
-                            if let Some(clip) = hit {
-                                let id = new_id();
-                                run(&[TimelineAction::SplitClip { id: clip.id, at_beats: (beats * 4.0).round() / 4.0, new_id: id }]);
-                            }
-                        } else if let Some(clip) = hit {
-                            // A clip: select it (Shift adds), and start dragging the selection.
-                            present(&|p| {
-                                if !p.selected.contains(&clip.id) {
-                                    if !shift {
-                                        p.selected.clear();
-                                    }
-                                    p.selected.push(clip.id);
-                                }
-                                p.dragging = Some((0, 0.0));
-                            });
-                            gesture.set(Some(Gesture::Drag(rows, beats)));
-                        } else {
-                            // Empty space: start a marquee.
-                            present(&|p| {
-                                if !shift {
-                                    p.selected.clear();
-                                }
-                                p.marquee = Some(((rows, beats), (rows, beats)));
-                            });
-                            gesture.set(Some(Gesture::Marquee(rows, beats)));
-                        }
-                    },
-                    onmouseup: move |_| {
-                        let mine = session.read().me().clone();
-                        let timeline = session.read().timeline();
-                        match gesture.take() {
-                            // The drop: every selected clip moves, as one step.
-                            Some(Gesture::Drag(..)) => {
-                                let moves: Vec<TimelineAction> = timeline
-                                    .clips()
-                                    .iter()
-                                    .filter(|clip| mine.selected.contains(&clip.id))
-                                    .filter_map(|clip| {
-                                        let (track, start_beats) = placed(clip, &mine, length);
-                                        ((track, start_beats) != (clip.track, clip.start_beats)).then_some(TimelineAction::MoveClip { id: clip.id, track, start_beats })
-                                    })
-                                    .collect();
-                                run(&moves);
-                            }
-                            // The marquee: select what it covers.
-                            Some(Gesture::Marquee(..)) => {
-                                if let Some(((r0, b0), (r1, b1))) = mine.marquee {
-                                    let (top, bottom, left, right) = (r0.min(r1), r0.max(r1), b0.min(b1), b0.max(b1));
-                                    let covered: Vec<ClipId> = timeline
-                                        .clips()
-                                        .iter()
-                                        .filter(|c| f64::from(c.track) < bottom && f64::from(c.track + 1) > top && c.start_beats < right && c.start_beats + c.length_beats > left)
-                                        .map(|c| c.id)
-                                        .collect();
-                                    present(&|p| {
-                                        for id in &covered {
-                                            if !p.selected.contains(id) {
-                                                p.selected.push(*id);
-                                            }
-                                        }
-                                    });
-                                }
-                            }
-                            _ => {}
-                        }
-                        present(&|p| {
-                            (p.dragging, p.marquee) = (None, None);
-                            if p.tool == Tool::Move {
-                                p.tool = Tool::Pointer;
-                            }
-                        });
-                    },
-                    onmouseleave: move |_| {
-                        gesture.set(None);
-                        present(&|p| (p.cursor, p.dragging, p.marquee) = (None, None, None));
-                    },
-                    ondoubleclick: move |e| {
-                        let (rows, beats) = at(&e);
-                        if clip_at(rows, beats).is_none() {
-                            let id = new_id();
-                            run(&[TimelineAction::AddClip { clip: Clip { id, track: rows as u32, start_beats: beats.floor(), length_beats: NEW_CLIP_BEATS } }]);
-                            present(&|p| p.selected = vec![id]);
-                        }
-                    },
+                    onmousemove: move |e| handle(Input::Move { at: point(&e), razor: razor_held(&e) }),
+                    onmousedown: move |e| handle(Input::Press { at: point(&e), razor: razor_held(&e), shift: e.modifiers().contains(Modifiers::SHIFT) }),
+                    onmouseup: move |_| handle(Input::Release),
+                    onmouseleave: move |_| handle(Input::Leave),
+                    ondoubleclick: move |e| handle(Input::DoubleClick { at: point(&e) }),
 
                     for n in 1..TRACKS {
                         div { class: "line", style: "top: {f64::from(n) * ROW}px" }
                     }
-                    for clip in clips.iter() {
-                        ClipBox { key: "{clip.id.0}", clip: *clip, length, me: me.clone(), others: others.clone() }
+                    for clip in clips_now.iter() {
+                        ClipBox {
+                            key: "{clip.id.0}",
+                            // While we drag our selection it's drawn where our presence
+                            // says it is; the document doesn't change until the drop.
+                            at: placed(clip, &own.selected, own.dragging, length),
+                            length_beats: clip.length_beats,
+                            length,
+                            // Outlined in the colour of whoever has it selected.
+                            outline: if own.selected.contains(&clip.id) { Some(own.hue) } else { selected_by_others.iter().find(|(id, _)| *id == clip.id).map(|(_, hue)| *hue) },
+                        }
                     }
-                    // Everyone else: one layer each. The layer and what's in it always
-                    // exist and are hidden when not in use. Creating and removing
-                    // keyed nodes inside this loop crashed Dioxus's diffing.
-                    for (peer, person) in others.iter() {
-                        PersonLayer { key: "{peer}", person: person.clone(), clips: clips.clone(), length }
-                    }
+                    OthersInTracks { others, clips, length }
                     // Our own marquee and razor line (the system draws our pointer).
                     // Ours follow the real pointer, so they don't glide.
-                    Marquee { corners: me.marquee, length, hue: me.hue, glide: false }
-                    div {
-                        class: "razor",
-                        style: match (me.tool, me.cursor) {
-                            (Tool::Razor, Some((rows, beats))) => format!("display: block; left: {}%; top: {}px; background: {}", beats / length * 100.0, rows.floor() * ROW, colour(me.hue, 60)),
-                            _ => "display: none".to_string(),
-                        },
-                    }
+                    MarqueeBox { marquee: own.marquee, length, hue: own.hue, glide: false }
+                    OwnRazor { mine, length }
                 }
 
-                // Time selections, over the ruler and every track.
-                for (peer, person) in others.iter() {
-                    TimeBand { key: "{peer}", span: person.time_selection, length, hue: person.hue, mine: false }
-                }
-                TimeBand { span: me.time_selection, length, hue: me.hue, mine: true }
-                // Everyone else's pointer, over the ruler and the tracks alike.
-                div { class: "pointers", style: "top: {RULER + 1.0}px",
-                    for (peer, person) in others.iter() {
-                        Pointer { key: "{peer}", at: person.cursor, length, tool: person.tool, name: person.name.clone(), hue: person.hue }
-                    }
-                }
+                OthersOverStage { others, length }
+                TimeBand { span: own.time_selection, length, hue: own.hue, mine: true }
                 if let Some(mirror) = mirror() {
-                    Playhead { mirror, clips: clips.clone() }
+                    Playhead { mirror, clips: clips_now.clone() }
                 }
             }
 
@@ -456,20 +352,23 @@ pub fn App() -> Element {
                     span { class: "hint", "Connecting to the engine…" }
                 }
                 button {
-                    disabled: me.selected.is_empty(),
+                    disabled: own.selected.is_empty(),
                     // Removing the whole selection is one step.
                     onclick: move |_| {
-                        let selected = session.read().me().selected.clone();
-                        let removals: Vec<TimelineAction> = selected.iter().map(|id| TimelineAction::RemoveClip { id: *id }).collect();
+                        let removals: Vec<TimelineAction> = mine.peek().selected.iter().map(|id| TimelineAction::RemoveClip { id: *id }).collect();
                         run(&removals);
-                        present(&|p| p.selected.clear());
+                        mine.write().selected.clear();
+                        presence_changed.set(true);
                     },
                     "Remove"
                 }
                 button {
                     onclick: move |_| {
-                        let frame = session.write().undo();
-                        frame.into_iter().for_each(send);
+                        let undone = session.write().undo();
+                        if let Some(frame) = undone {
+                            send(frame);
+                            redraw();
+                        }
                     },
                     "Undo"
                 }
@@ -510,26 +409,53 @@ fn PerfLine(perf: Signal<Option<Perf>>) -> Element {
     }
 }
 
-/// One clip. While we drag our selection it's drawn where our presence says
-/// it is; the document doesn't change until the drop.
+/// Who's here. Its own component: it re-renders when someone's presence
+/// changes, and nothing else does.
 #[component]
-fn ClipBox(clip: Clip, length: f64, me: Presence, others: Vec<(u64, Presence)>) -> Element {
-    let (track, start) = placed(&clip, &me, length);
-    // Outlined in the colour of whoever has it selected. Always set, so a
-    // selection that moves on is overwritten, not left behind.
-    let selected_by = if me.selected.contains(&clip.id) { Some(me.hue) } else { others.iter().find(|(_, p)| p.selected.contains(&clip.id)).map(|(_, p)| p.hue) };
-    let outline = selected_by.map_or("transparent".to_string(), |hue| colour(hue, 55));
+fn People(name: String, hue: u16, others: Others) -> Element {
+    let others = others();
     rsx! {
-        div {
-            class: "clip",
-            style: "left: {start / length * 100.0}%; top: {f64::from(track) * ROW + 4.0}px; width: {clip.length_beats / length * 100.0}%; outline: 2px solid {outline}",
+        span { class: "people",
+            span { class: "person", style: "background: {colour(hue, 45)}", "{name} (you)" }
+            for (peer, person) in others.iter() {
+                span { key: "{peer}", class: "person", style: "background: {colour(person.hue, 45)}", "{person.name}" }
+            }
         }
     }
 }
 
-/// What's drawn inside the tracks for one other person: the clips they're
-/// dragging (as ghosts) and their marquee. These glide between updates in
-/// the same way their pointer does, so they stay together.
+/// One clip, where it's drawn now.
+#[component]
+fn ClipBox(at: (u32, f64), length_beats: f64, length: f64, outline: Option<u16>) -> Element {
+    let (track, start) = at;
+    // The outline is always set, so a selection that moves on is
+    // overwritten, not left behind.
+    let outline = outline.map_or("transparent".to_string(), |hue| colour(hue, 55));
+    rsx! {
+        div {
+            class: "clip",
+            style: "left: {start / length * 100.0}%; top: {f64::from(track) * ROW + 4.0}px; width: {length_beats / length * 100.0}%; outline: 2px solid {outline}",
+        }
+    }
+}
+
+/// What's drawn inside the tracks for everyone else: one layer per person.
+/// The layers and what's in them always exist and are hidden when not in
+/// use. Creating and removing keyed nodes inside this loop crashed
+/// Dioxus's diffing.
+#[component]
+fn OthersInTracks(others: Others, clips: Signal<Vec<Clip>>, length: f64) -> Element {
+    let (others, clips) = (others(), clips());
+    rsx! {
+        for (peer, person) in others.iter() {
+            PersonLayer { key: "{peer}", person: person.clone(), clips: clips.clone(), length }
+        }
+    }
+}
+
+/// One other person, inside the tracks: the clips they're dragging (as
+/// ghosts) and their marquee. These glide between updates in the same way
+/// their pointer does, so they stay together.
 #[component]
 fn PersonLayer(person: Presence, clips: Vec<Clip>, length: f64) -> Element {
     let ghosts: Vec<Clip> = if person.dragging.is_some() { clips.iter().filter(|c| person.selected.contains(&c.id)).copied().collect() } else { Vec::new() };
@@ -539,17 +465,46 @@ fn PersonLayer(person: Presence, clips: Vec<Clip>, length: f64) -> Element {
                 div {
                     key: "{clip.id.0}",
                     class: "ghost glide",
-                    style: "left: {placed(clip, &person, length).1 / length * 100.0}%; top: {f64::from(placed(clip, &person, length).0) * ROW + 4.0}px; width: {clip.length_beats / length * 100.0}%; border-color: {colour(person.hue, 55)}",
+                    style: "left: {placed(clip, &person.selected, person.dragging, length).1 / length * 100.0}%; top: {f64::from(placed(clip, &person.selected, person.dragging, length).0) * ROW + 4.0}px; width: {clip.length_beats / length * 100.0}%; border-color: {colour(person.hue, 55)}",
                 }
             }
-            Marquee { corners: person.marquee, length, hue: person.hue, glide: true }
+            MarqueeBox { marquee: person.marquee, length, hue: person.hue, glide: true }
         }
     }
 }
 
-/// Someone else's pointer, drawn as the tool they hold: an arrow, a razor
-/// line down the track, a text beam on the ruler, or a move cross while they
-/// drag clips. Their name sits beside it.
+/// Everyone else, over the ruler and the tracks alike: their time
+/// selections and their pointers.
+#[component]
+fn OthersOverStage(others: Others, length: f64) -> Element {
+    let others = others();
+    rsx! {
+        for (peer, person) in others.iter() {
+            TimeBand { key: "{peer}", span: person.time_selection, length, hue: person.hue, mine: false }
+        }
+        div { class: "pointers", style: "top: {RULER + 1.0}px",
+            for (peer, person) in others.iter() {
+                Pointer { key: "{peer}", cursor: person.cursor, length, name: person.name.clone(), hue: person.hue }
+            }
+        }
+    }
+}
+
+/// Our own razor line. It reads our presence directly, so it's the one
+/// thing that re-renders every time our pointer moves.
+#[component]
+fn OwnRazor(mine: Signal<Presence>, length: f64) -> Element {
+    let me = mine.read();
+    let style = match me.cursor {
+        Some(Cursor::Tracks { at, tool: Tool::Razor }) => format!("display: block; left: {}%; top: {}px; background: {}", at.beats / length * 100.0, at.row.floor() * ROW, colour(me.hue, 60)),
+        Some(Cursor::Tracks { tool: Tool::Pointer | Tool::Move, .. } | Cursor::Ruler { .. }) | None => "display: none".to_string(),
+    };
+    rsx! { div { class: "razor", style } }
+}
+
+/// Someone else's pointer, drawn as what it would do where it is: an arrow,
+/// a razor line down the track, a move cross while they drag clips, or a
+/// text beam on the ruler. Their name sits beside it.
 ///
 /// Every shape is always in the page, and the class picks which one shows.
 /// Adding a tool is a variant in `Tool`, a shape here and a line of CSS.
@@ -558,18 +513,16 @@ fn PersonLayer(person: Presence, clips: Vec<Clip>, length: f64) -> Element {
 /// Dioxus doesn't clear a property that drops out of the style text, so a
 /// leftover `display: none` would keep the element hidden for good.
 #[component]
-fn Pointer(at: Option<(f64, f64)>, length: f64, tool: Tool, name: String, hue: u16) -> Element {
-    let (class, label) = match tool {
-        Tool::Pointer => ("pointer glide tool-pointer", name.clone()),
-        Tool::Razor => ("pointer glide tool-razor", format!("{name} · razor")),
-        Tool::Time => ("pointer glide tool-time", name.clone()),
-        Tool::Move => ("pointer glide tool-move", name.clone()),
-    };
-    let style = match at {
+fn Pointer(cursor: Option<Cursor>, length: f64, name: String, hue: u16) -> Element {
+    let place = |beats: f64, top: f64| format!("display: block; left: {}%; top: {}px", beats / length * 100.0, top);
+    let (class, label, style) = match cursor {
+        Some(Cursor::Tracks { at, tool: Tool::Pointer }) => ("pointer glide tool-pointer", name.clone(), place(at.beats, at.row * ROW)),
         // The razor cuts a whole track, so its line starts at the top of the row.
-        Some((rows, beats)) if tool == Tool::Razor => format!("display: block; left: {}%; top: {}px", beats / length * 100.0, rows.floor() * ROW),
-        Some((rows, beats)) => format!("display: block; left: {}%; top: {}px", beats / length * 100.0, rows * ROW),
-        None => "display: none".to_string(),
+        Some(Cursor::Tracks { at, tool: Tool::Razor }) => ("pointer glide tool-razor", format!("{name} · razor"), place(at.beats, at.row.floor() * ROW)),
+        Some(Cursor::Tracks { at, tool: Tool::Move }) => ("pointer glide tool-move", name.clone(), place(at.beats, at.row * ROW)),
+        // This layer's top is the top of the tracks; the ruler is above it.
+        Some(Cursor::Ruler { beats, down }) => ("pointer glide tool-time", name.clone(), place(beats, down * (RULER - 1.0) - RULER)),
+        None => ("pointer glide tool-pointer", name.clone(), "display: none".to_string()),
     };
     let (ink, edge) = (colour(hue, 55), "white");
     rsx! {
@@ -590,17 +543,16 @@ fn Pointer(at: Option<(f64, f64)>, length: f64, tool: Tool, name: String, hue: u
     }
 }
 
-/// A marquee: two opposite corners, each rows and beats. Hidden when there
-/// isn't one.
+/// A marquee. Hidden when there isn't one.
 #[component]
-fn Marquee(corners: Option<((f64, f64), (f64, f64))>, length: f64, hue: u16, glide: bool) -> Element {
-    let style = match corners {
-        Some(((r0, b0), (r1, b1))) => format!(
+fn MarqueeBox(marquee: Option<Marquee>, length: f64, hue: u16, glide: bool) -> Element {
+    let style = match marquee {
+        Some(Marquee { from, to }) => format!(
             "display: block; left: {}%; top: {}px; width: {}%; height: {}px; border-color: {}; background: hsl({hue} 70% 55% / .12)",
-            b0.min(b1) / length * 100.0,
-            r0.min(r1) * ROW,
-            (b1 - b0).abs() / length * 100.0,
-            (r1 - r0).abs() * ROW,
+            from.beats.min(to.beats) / length * 100.0,
+            from.row.min(to.row) * ROW,
+            (to.beats - from.beats).abs() / length * 100.0,
+            (to.row - from.row).abs() * ROW,
             colour(hue, 60),
         ),
         None => "display: none".to_string(),
@@ -612,12 +564,12 @@ fn Marquee(corners: Option<((f64, f64), (f64, f64))>, length: f64, hue: u16, gli
 
 /// A span of time someone has selected, over the ruler and every track.
 #[component]
-fn TimeBand(span: Option<(f64, f64)>, length: f64, hue: u16, mine: bool) -> Element {
+fn TimeBand(span: Option<TimeSpan>, length: f64, hue: u16, mine: bool) -> Element {
     let style = match span {
-        Some((from, to)) => format!(
+        Some(TimeSpan { from_beats, to_beats }) => format!(
             "display: block; left: {}%; width: {}%; background: hsl({hue} 70% 55% / {}); border-color: {}",
-            from / length * 100.0,
-            (to - from) / length * 100.0,
+            from_beats / length * 100.0,
+            (to_beats - from_beats) / length * 100.0,
             if mine { ".22" } else { ".16" },
             colour(hue, if mine { 60 } else { 55 }),
         ),

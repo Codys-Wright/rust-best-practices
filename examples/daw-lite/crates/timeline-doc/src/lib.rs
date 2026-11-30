@@ -10,6 +10,17 @@
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager, VersionVector};
 use timeline::{Clip, ClipId, Timeline, TimelineAction, TimelineError};
 
+/// Where the document keeps things. Written and read through these names
+/// only, so a name can't be spelled two ways.
+const CLIPS: &str = "clips";
+const TRACK: &str = "track";
+const START: &str = "start";
+const LENGTH: &str = "length";
+
+fn key(id: ClipId) -> String {
+    id.0.to_string()
+}
+
 pub struct TimelineDoc {
     doc: LoroDoc,
     undo: UndoManager,
@@ -27,7 +38,7 @@ impl TimelineDoc {
 
     /// The timeline to show and play: whatever is in the document, made valid.
     pub fn view(&self) -> Timeline {
-        let clips = self.doc.get_map("clips").get_deep_value();
+        let clips = self.doc.get_map(CLIPS).get_deep_value();
         let LoroValue::Map(clips) = clips else { return Timeline::default() };
         Timeline::from_clips(clips.iter().filter_map(|(key, fields)| {
             let LoroValue::Map(fields) = fields else { return None };
@@ -37,7 +48,7 @@ impl TimelineDoc {
                 _ => None,
             };
             // A clip missing a field (a merge can leave one) is skipped.
-            Some(Clip { id: ClipId(key.parse().ok()?), track: number("track")? as u32, start_beats: number("start")?, length_beats: number("length")? })
+            Some(Clip { id: ClipId(key.parse().ok()?), track: number(TRACK)? as u32, start_beats: number(START)?, length_beats: number(LENGTH)? })
         }))
     }
 
@@ -50,41 +61,48 @@ impl TimelineDoc {
     /// Run several actions as **one step**: all of them or none, one change
     /// to send, and one press of Undo to take them all back.
     pub fn execute_all(&mut self, actions: &[TimelineAction]) -> Result<Vec<u8>, TimelineError> {
-        // The contract's rule decides, for the whole batch, before anything is written.
-        actions.iter().try_fold(self.view(), |timeline, action| timeline.apply(*action))?;
-        let before = self.doc.oplog_vv();
-        for action in actions {
-            self.write(*action).expect("an edit to our own document");
-        }
+        // The contract's rule decides everything: whether the batch is
+        // allowed, and what the timeline is afterwards.
+        let before = self.view();
+        let after = actions.iter().try_fold(before.clone(), |timeline, action| timeline.apply(*action))?;
+        let version = self.doc.oplog_vv();
+        self.write(&before, &after).expect("an edit to our own document");
         self.doc.commit();
-        Ok(self.changes_since(&before))
+        Ok(self.changes_since(&version))
     }
 
-    /// Write one action into the document. One field per fact, so edits by
-    /// different people to different fields of a clip both survive a merge.
-    fn write(&self, action: TimelineAction) -> loro::LoroResult<()> {
-        let clips = self.doc.get_map("clips");
-        let add = |clip: Clip| -> loro::LoroResult<()> {
-            let fields = clips.insert_container(&clip.id.0.to_string(), LoroMap::new())?;
-            fields.insert("track", i64::from(clip.track))?;
-            fields.insert("start", clip.start_beats)?;
-            fields.insert("length", clip.length_beats)
-        };
-        match action {
-            TimelineAction::AddClip { clip } => add(clip)?,
-            TimelineAction::MoveClip { id, track, start_beats } => {
-                if let Some(fields) = self.fields(id) {
-                    fields.insert("track", i64::from(track))?;
-                    fields.insert("start", start_beats)?;
+    /// Write the difference between two timelines into the document.
+    ///
+    /// No action is named here, so a new action needs no code in this
+    /// crate. Only the fields that changed are written, one field per fact,
+    /// so edits by different people to different fields of a clip both
+    /// survive a merge.
+    fn write(&self, before: &Timeline, after: &Timeline) -> loro::LoroResult<()> {
+        let clips = self.doc.get_map(CLIPS);
+        for clip in after.clips() {
+            match before.clip(clip.id) {
+                None => {
+                    let fields = clips.insert_container(&key(clip.id), LoroMap::new())?;
+                    fields.insert(TRACK, i64::from(clip.track))?;
+                    fields.insert(START, clip.start_beats)?;
+                    fields.insert(LENGTH, clip.length_beats)?;
+                }
+                Some(was) => {
+                    let Some(fields) = self.fields(clip.id) else { continue };
+                    if was.track != clip.track {
+                        fields.insert(TRACK, i64::from(clip.track))?;
+                    }
+                    if was.start_beats != clip.start_beats {
+                        fields.insert(START, clip.start_beats)?;
+                    }
+                    if was.length_beats != clip.length_beats {
+                        fields.insert(LENGTH, clip.length_beats)?;
+                    }
                 }
             }
-            TimelineAction::RemoveClip { id } => clips.delete(&id.0.to_string())?,
-            TimelineAction::SplitClip { id, at_beats, new_id } => {
-                if let (Some(fields), Some(clip)) = (self.fields(id), self.view().clip(id).copied()) {
-                    fields.insert("length", at_beats - clip.start_beats)?;
-                    add(Clip { id: new_id, track: clip.track, start_beats: at_beats, length_beats: clip.start_beats + clip.length_beats - at_beats })?;
-                }
-            }
+        }
+        for gone in before.clips().iter().filter(|clip| after.clip(clip.id).is_none()) {
+            clips.delete(&key(gone.id))?;
         }
         Ok(())
     }
@@ -125,6 +143,6 @@ impl TimelineDoc {
     }
 
     fn fields(&self, id: ClipId) -> Option<LoroMap> {
-        self.doc.get_map("clips").get(&id.0.to_string())?.into_container().ok()?.into_map().ok()
+        self.doc.get_map(CLIPS).get(&key(id))?.into_container().ok()?.into_map().ok()
     }
 }

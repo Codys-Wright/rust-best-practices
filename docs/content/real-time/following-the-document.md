@@ -85,7 +85,8 @@ One line, where the engine takes in a change to the document:
 Some(frame @ Frame::Doc(_)) => {
     let mut session = self.session.lock().expect("session");
     session.receive([frame]);
-    self.clips.follow(&session.timeline());
+    let timeline = session.timeline();
+    self.clips.follow(&timeline);
     // ...
 }
 ```

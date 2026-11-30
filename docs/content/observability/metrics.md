@@ -406,6 +406,24 @@ What describes the whole process (which service, which version, which machine) i
 
 The type matters: all the values recorded under one name must be the same type, so write `1_u64` or `1.0` deliberately. Whole numbers are `u64`; anything measured is `f64`.
 
+**One list of names.** A metric's name is a field name, so a misspelt one doesn't fail: it quietly starts a second metric. In an app with more than a handful, keep every name as a constant in one module, and use the constant as the field name (the braces tell `tracing` to use the constant's value):
+
+```rust
+pub mod metric {
+    /// Changes to the document the engine took in.
+    pub const DOCUMENT_CHANGES: &str = "monotonic_counter.document_changes";
+    /// The size of each change, in bytes.
+    pub const DOCUMENT_CHANGE_BYTES: &str = "histogram.document_change_bytes";
+}
+
+# fn main() {
+# let bytes = [0_u8; 40];
+tracing::info!({ metric::DOCUMENT_CHANGES } = 1_u64, { metric::DOCUMENT_CHANGE_BYTES } = bytes.len() as u64, "document changed");
+# }
+```
+
+Now a typo is a compile error, and that module is the answer to "what do we measure?". daw-lite's is `examples/daw-lite/crates/telemetry/src/lib.rs`: 28 names, each with a line saying what it means.
+
 ## Reading a metric in a test
 
 A metric that backs a claim is behaviour, so a test reads it. The helper installs the metrics layer for one closure, with an exporter that keeps everything in memory:

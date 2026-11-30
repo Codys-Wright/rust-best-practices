@@ -50,6 +50,22 @@ pub enum Reach {
     Local,
 }
 
+/// From configuration: "internet" or "local".
+impl std::str::FromStr for Reach {
+    type Err = UnknownReach;
+    fn from_str(name: &str) -> Result<Self, UnknownReach> {
+        match name {
+            "internet" => Ok(Reach::Internet),
+            "local" => Ok(Reach::Local),
+            other => Err(UnknownReach(other.to_owned())),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("\"{0}\" isn't a reach: use \"internet\" or \"local\"")]
+pub struct UnknownReach(String);
+
 /// Why joining failed.
 #[derive(Debug, thiserror::Error)]
 pub enum JoinError {

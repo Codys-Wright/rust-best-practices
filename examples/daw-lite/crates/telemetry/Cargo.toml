@@ -1,0 +1,25 @@
+[package]
+name = "telemetry"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Every metric's name, in one list; and (for apps) the one function that sets up where spans and metrics go"
+
+[package.metadata.style]
+kind = "library"
+
+[features]
+# Only apps turn this on. Without it this crate is a list of names and
+# depends on nothing, so it builds for the browser too.
+setup = ["dep:tracing", "dep:tracing-subscriber", "dep:tracing-opentelemetry", "dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:thiserror", "dep:rustls"]
+
+[dependencies]
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
+tracing-opentelemetry = { version = "0.34", optional = true }
+opentelemetry = { version = "0.33", optional = true }
+opentelemetry_sdk = { version = "0.33", optional = true }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics", "internal-logs"], optional = true }
+thiserror = { workspace = true, features = ["std"], optional = true }
+# The exporter's HTTP client needs a TLS provider chosen for it (see setup.rs).
+rustls = { version = "0.23", default-features = false, features = ["ring"], optional = true }

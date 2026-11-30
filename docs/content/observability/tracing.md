@@ -371,7 +371,7 @@ That's `examples/observability/src/telemetry.rs`, whole. What it decides:
 - **Dropping the guard flushes.** A program that exits without it loses its last few seconds of spans.
 - **A failed export is reported**, as a warning from `opentelemetry-otlp` on stderr (its `internal-logs` feature). It never fails the app.
 
-One thing it doesn't show, because the small example doesn't need it. In an app that also depends on `iroh`, the exporter's HTTP client is built without a TLS provider and panics on start ("No rustls crypto provider is configured"). The fix is one line before the exporters are built, which daw-lite's copy has (`examples/daw-lite/apps/server/src/telemetry.rs`):
+One thing it doesn't show, because the small example doesn't need it. In an app that also depends on `iroh`, the exporter's HTTP client is built without a TLS provider and panics on start ("No rustls crypto provider is configured"). The fix is one line before the exporters are built, which daw-lite's copy has (`examples/daw-lite/crates/telemetry/src/setup.rs`, shared by its apps):
 
 ```rust,ignore
 // Harmless if one is already chosen.

@@ -6,7 +6,7 @@ resolver = "3"
 members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
     "crates/timeline", "crates/timeline-doc", "crates/gossip-link",
-    "crates/midi", "crates/clip-player", "crates/rt-stats",
+    "crates/midi", "crates/clip-player", "crates/rt-stats", "crates/telemetry",
     "apps/assembly", "apps/session", "apps/server", "apps/cli", "apps/ui", "apps/web", "apps/desktop",
     "xtask",
 ]
@@ -15,7 +15,7 @@ members = [
 default-members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
     "crates/timeline", "crates/timeline-doc", "crates/gossip-link",
-    "crates/midi", "crates/clip-player", "crates/rt-stats",
+    "crates/midi", "crates/clip-player", "crates/rt-stats", "crates/telemetry",
     "apps/assembly", "apps/session", "apps/server", "apps/cli",
     "xtask",
 ]
@@ -43,12 +43,16 @@ gossip-link = { path = "crates/gossip-link" }
 midi = { path = "crates/midi" }
 clip-player = { path = "crates/clip-player" }
 rt-stats = { path = "crates/rt-stats" }
+telemetry = { path = "crates/telemetry" }
 
 # Contracts are no_std: these build without std.
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 schemars = { version = "1", default-features = false, features = ["derive"] }
 serde_json = "1"
+# Frames between participants: compact, and it can carry any serde type.
+rmp-serde = "1"
+serde_bytes = "0.11"
 rtrb = "0.4"
 triple_buffer = "9"
 loro = "1"

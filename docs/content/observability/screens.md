@@ -92,14 +92,14 @@ It's its own component, so a new report re-renders that one line. It turns amber
 Some(Frame::Perf(perf)) => {
     tracing::debug!(
         platform = %perf.platform,
-        histogram.ui_fps = perf.fps(),
-        histogram.ui_frame_ms = perf.frame_ms,
-        histogram.ui_frame_p99_ms = perf.frame_p99_ms,
-        histogram.ui_frame_max_ms = perf.frame_max_ms,
-        monotonic_counter.ui_frames = u64::from(perf.frames),
-        monotonic_counter.ui_long_frames = u64::from(perf.long_frames),
-        monotonic_counter.ui_renders = u64::from(perf.renders),
-        monotonic_counter.ui_messages_in = u64::from(perf.messages_in),
+        { metric::UI_FPS } = perf.fps(),
+        { metric::UI_FRAME_MS } = perf.frame_ms,
+        { metric::UI_FRAME_P99_MS } = perf.frame_p99_ms,
+        { metric::UI_FRAME_MAX_MS } = perf.frame_max_ms,
+        { metric::UI_FRAMES } = u64::from(perf.frames),
+        { metric::UI_LONG_FRAMES } = u64::from(perf.long_frames),
+        { metric::UI_RENDERS } = u64::from(perf.renders),
+        { metric::UI_MESSAGES_IN } = u64::from(perf.messages_in),
         "screen report"
     );
     Vec::new()
@@ -122,9 +122,20 @@ Moving the pointer across the timeline:
 60 fps · frame 16.7 ms, 99% under 17.9, longest 17.9 · 0 long · 91 renders/s · 1 messages/s
 ```
 
-Still 60 fps with no long frames, so nobody would have noticed. But the screen's root re-rendered **91 times a second**, more than once per frame, because every mouse move writes the pointer position into the session signal that the whole screen reads. With two clips that costs nothing visible. With two thousand it would be the bottleneck, and now there's a number to bring down and a way to see whether a change brought it down. (It hasn't been fixed yet. The pointer position should live where only the pointer reads it.)
+Still 60 fps with no long frames, so nobody would have noticed. But the screen's root re-rendered **91 times a second**, more than once per frame, because every mouse move writes the pointer position into the session signal that the whole screen reads. With two clips that costs nothing visible. With two thousand it would be the bottleneck.
 
-That's the point of having the meter on from the start: the cheap moment to find a problem is before anyone can see it.
+The fix was to stop treating the session as reactive state. The clips, other people's presence and our own presence each got a signal that changes only when its value does (see [What re-renders](/collaboration/one-session-every-device/#what-re-renders)). The same reading afterwards, moving the pointer:
+
+```text
+60 fps · frame 16.7 ms, 99% under 17.8, longest 17.8 · 0 long · 0 renders/s · 1 messages/s
+```
+
+| | Root re-renders a second, pointer moving |
+|---|---|
+| Before | 91 |
+| After | 0 |
+
+Both readings came from the same line on the same screen, by doing the same thing. That's the point of having the meter on from the start: the cheap moment to find a problem is before anyone can see it, and a fix isn't a fix until the number moves.
 
 ## What these numbers are, and aren't
 

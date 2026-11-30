@@ -2,7 +2,7 @@
 //! browser tab, a desktop app, the engine.
 //!
 //! - the **Document**: the shared timeline, in a `TimelineDoc`;
-//! - **Presence**: where each person's cursor is, what they've selected,
+//! - **Presence**: where each person's pointer is, what they've selected,
 //!   what they're dragging;
 //! - [`Frame`]: the messages participants exchange. A frame is bytes, so it
 //!   travels over anything: a WebSocket, iroh-gossip, a test's `Vec`.
@@ -11,6 +11,7 @@
 
 use loro::{LoroValue, awareness::EphemeralStore};
 use serde::{Deserialize, Serialize};
+use telemetry::metric;
 use timeline::{ClipId, Timeline, TimelineAction, TimelineError};
 use timeline_doc::TimelineDoc;
 use transport::{TransportAction, TransportError, Update};
@@ -18,15 +19,21 @@ use transport::{TransportAction, TransportError, Update};
 /// Presence entries expire if their owner goes quiet for this long.
 pub const PRESENCE_TIMEOUT_MS: i64 = 6_000;
 
+// ── frames ───────────────────────────────────────────────────────────────
+
 /// One message between participants.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Adding a kind of message is adding a variant. The encoding is derived,
+/// and every `match` on a frame is exhaustive, so the compiler lists each
+/// place that has to decide what the new one means.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Frame {
     /// Changes to the document. Reliable: every one must arrive (or be repaired).
-    Doc(Vec<u8>),
+    Doc(#[serde(with = "serde_bytes")] Vec<u8>),
     /// Someone's presence. Latest wins; a lost one doesn't matter.
-    Presence(Vec<u8>),
+    Presence(#[serde(with = "serde_bytes")] Vec<u8>),
     /// "Here is what I have": the receiver answers with what the sender lacks.
-    Version(Vec<u8>),
+    Version(#[serde(with = "serde_bytes")] Vec<u8>),
     /// The engine's transport, when it changes.
     Transport(Update),
     /// Ask the engine to run a transport action.
@@ -36,6 +43,17 @@ pub enum Frame {
     Refused(TransportError),
     /// How one screen has been performing, for the engine to report.
     Perf(Perf),
+}
+
+impl Frame {
+    pub fn encode(&self) -> Vec<u8> {
+        rmp_serde::to_vec_named(self).expect("a frame is plain data, which always encodes")
+    }
+
+    /// `None` for bytes that aren't a frame: they're dropped, never trusted.
+    pub fn decode(bytes: &[u8]) -> Option<Frame> {
+        rmp_serde::from_slice(bytes).ok()
+    }
 }
 
 /// Measurement: one screen's last second or so. Each screen measures
@@ -69,86 +87,107 @@ impl Perf {
     }
 }
 
-impl Frame {
-    pub fn encode(&self) -> Vec<u8> {
-        let (tag, body) = match self {
-            Frame::Doc(bytes) => (0, bytes.clone()),
-            Frame::Presence(bytes) => (1, bytes.clone()),
-            Frame::Version(bytes) => (2, bytes.clone()),
-            Frame::Transport(update) => (3, serde_json::to_vec(update).unwrap_or_default()),
-            Frame::Action(action) => (4, serde_json::to_vec(action).unwrap_or_default()),
-            Frame::Refused(why) => (5, serde_json::to_vec(why).unwrap_or_default()),
-            Frame::Perf(perf) => (6, serde_json::to_vec(perf).unwrap_or_default()),
-        };
-        [&[tag], body.as_slice()].concat()
-    }
+// ── presence ─────────────────────────────────────────────────────────────
 
-    /// `None` for bytes that aren't a frame: they're dropped, never trusted.
-    pub fn decode(bytes: &[u8]) -> Option<Frame> {
-        let (tag, body) = bytes.split_first()?;
-        Some(match tag {
-            0 => Frame::Doc(body.to_vec()),
-            1 => Frame::Presence(body.to_vec()),
-            2 => Frame::Version(body.to_vec()),
-            3 => Frame::Transport(serde_json::from_slice(body).ok()?),
-            4 => Frame::Action(serde_json::from_slice(body).ok()?),
-            5 => Frame::Refused(serde_json::from_slice(body).ok()?),
-            6 => Frame::Perf(serde_json::from_slice(body).ok()?),
-            _ => return None,
-        })
-    }
+/// A place on the tracks, in the document's own units, never pixels:
+/// everyone's window is a different size.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Point {
+    /// Rows down from the top of the first track. 1.5 is halfway down the second.
+    pub row: f64,
+    pub beats: f64,
 }
 
-/// The tool someone is holding.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+/// What a pointer over the tracks would do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tool {
     #[default]
     Pointer,
     /// Cuts a clip in two where it's clicked.
     Razor,
-    /// Over the ruler: selects a span of time, or seeks.
-    Time,
     /// Dragging the selected clips.
     Move,
 }
 
-/// What one person is doing right now. Never saved.
-///
-/// Positions are in the timeline's own units, not pixels, so they mean the
-/// same on every screen: *rows* down from the top of the tracks (2.5 is the
-/// middle of the third track) and *beats* along.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Where someone's pointer is, which also says how it's drawn. A razor on
+/// the ruler can't be written down.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Cursor {
+    /// Over the tracks, holding a tool.
+    Tracks { at: Point, tool: Tool },
+    /// Over the ruler, where a drag selects time and a click seeks.
+    /// `down` is how far down the ruler it is, from 0 to 1.
+    Ruler { beats: f64, down: f64 },
+}
+
+/// How far a drag has moved the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Drag {
+    pub tracks: i32,
+    pub beats: f64,
+}
+
+/// A marquee being drawn, by two opposite corners.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Marquee {
+    pub from: Point,
+    pub to: Point,
+}
+
+/// A span of time someone has selected.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TimeSpan {
+    pub from_beats: f64,
+    pub to_beats: f64,
+}
+
+/// What one person is doing right now. Sent live, never saved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Presence {
     pub name: String,
     /// The colour others draw this person in, 0 to 359.
     pub hue: u16,
-    /// Where their pointer is: rows, beats. Row 0 is the top of the first
-    /// track; the ruler above it has negative rows.
-    pub cursor: Option<(f64, f64)>,
-    /// What their pointer would do here, which is also how it's drawn.
-    pub tool: Tool,
+    pub cursor: Option<Cursor>,
     /// The clips they have selected.
     pub selected: Vec<ClipId>,
-    /// While they drag their selection: how far it has moved, in tracks and beats.
-    pub dragging: Option<(i32, f64)>,
-    /// A marquee being drawn: two opposite corners, each rows and beats.
-    pub marquee: Option<((f64, f64), (f64, f64))>,
-    /// A span of time they have selected: from and to, in beats.
-    pub time_selection: Option<(f64, f64)>,
+    /// While they drag their selection.
+    pub dragging: Option<Drag>,
+    pub marquee: Option<Marquee>,
+    pub time_selection: Option<TimeSpan>,
 }
 
+impl Presence {
+    /// Someone who has just arrived. Their colour comes from their peer number.
+    pub fn new(peer: u64, name: impl Into<String>) -> Self {
+        Self { name: name.into(), hue: (peer % 360) as u16, cursor: None, selected: Vec::new(), dragging: None, marquee: None, time_selection: None }
+    }
+
+    /// The tool they hold, when their pointer is over the tracks.
+    pub fn tool(&self) -> Option<Tool> {
+        match self.cursor {
+            Some(Cursor::Tracks { tool, .. }) => Some(tool),
+            Some(Cursor::Ruler { .. }) | None => None,
+        }
+    }
+}
+
+// ── the session ──────────────────────────────────────────────────────────
+
+/// One participant's copy of the document, and everyone else's presence.
+///
+/// A participant's *own* presence isn't in here: it's theirs to keep,
+/// wherever suits them (a screen keeps it in a signal). The session only
+/// turns it into a frame.
 pub struct Session {
     peer: u64,
     doc: TimelineDoc,
     presence: EphemeralStore,
-    mine: Presence,
 }
 
 impl Session {
     /// `peer` must be different for every participant.
-    pub fn new(peer: u64, name: impl Into<String>) -> Self {
-        let mine = Presence { name: name.into(), hue: (peer % 360) as u16, ..Presence::default() };
-        Self { peer, doc: TimelineDoc::new(peer), presence: EphemeralStore::new(PRESENCE_TIMEOUT_MS), mine }
+    pub fn new(peer: u64) -> Self {
+        Self { peer, doc: TimelineDoc::new(peer), presence: EphemeralStore::new(PRESENCE_TIMEOUT_MS) }
     }
 
     pub fn peer(&self) -> u64 {
@@ -189,32 +228,12 @@ impl Session {
 
     // ── presence ─────────────────────────────────────────────────────────
 
-    pub fn me(&self) -> &Presence {
-        &self.mine
-    }
-
-    /// Change our presence. Returns a frame only if something changed.
-    pub fn update_presence(&mut self, change: impl FnOnce(&mut Presence)) -> Option<Frame> {
-        let before = self.mine.clone();
-        change(&mut self.mine);
-        (self.mine != before).then(|| self.presence_frame())
-    }
-
-    /// Change our presence without sending anything. Returns whether it
-    /// changed. Pointer positions change far more often than they're worth
-    /// sending, so the caller sends [`presence_frame`](Self::presence_frame)
-    /// at its own steady rate.
-    pub fn change_presence(&mut self, change: impl FnOnce(&mut Presence)) -> bool {
-        let before = self.mine.clone();
-        change(&mut self.mine);
-        self.mine != before
-    }
-
-    /// Our presence as it is, to send now and then so newcomers see us and
-    /// our entry doesn't expire.
-    pub fn presence_frame(&mut self) -> Frame {
+    /// Our presence as a frame. Send it when it changes (at a steady rate:
+    /// a pointer moves far more often than it's worth sending), and now and
+    /// then anyway, so newcomers see us and our entry doesn't expire.
+    pub fn presence_frame(&self, mine: &Presence) -> Frame {
         let key = self.peer.to_string();
-        self.presence.set(&key, serde_json::to_string(&self.mine).unwrap_or_default());
+        self.presence.set(&key, serde_json::to_string(mine).expect("presence is plain data, which always encodes"));
         Frame::Presence(self.presence.encode(&key))
     }
 
@@ -246,6 +265,7 @@ impl Session {
             match frame {
                 Frame::Doc(bytes) => changes.push(bytes),
                 Frame::Presence(bytes) => {
+                    // Bytes that aren't presence are dropped.
                     let _ = self.presence.apply(&bytes);
                 }
                 Frame::Version(bytes) => {
@@ -257,13 +277,15 @@ impl Session {
                         }
                     }
                 }
+                // These are between a screen and the engine. They mean
+                // nothing to the document or to presence.
                 Frame::Transport(_) | Frame::Action(_) | Frame::Refused(_) | Frame::Perf(_) => {}
             }
         }
         if !changes.is_empty() {
             // One import per batch, however many changes arrived: the counter
             // and the histogram together prove it.
-            tracing::debug!(monotonic_counter.document_imports = 1_u64, histogram.import_changes = changes.len() as u64, "imported");
+            tracing::debug!({ metric::DOCUMENT_IMPORTS } = 1_u64, { metric::IMPORT_CHANGES } = changes.len() as u64, "imported");
             self.doc.import_all(&changes);
         }
         replies
@@ -286,7 +308,7 @@ mod tests {
 
     #[test]
     fn two_people_see_each_others_edits() {
-        let (mut cody, mut carter) = (Session::new(1, "Cody"), Session::new(2, "Carter"));
+        let (mut cody, mut carter) = (Session::new(1), Session::new(2));
         let added = cody.execute(TimelineAction::AddClip { clip: clip(1, 0, 0.0) }).unwrap();
         deliver(&mut carter, [added]);
         let moved = carter.execute(TimelineAction::MoveClip { id: ClipId(1), track: 2, start_beats: 8.0 }).unwrap();
@@ -297,23 +319,23 @@ mod tests {
 
     #[test]
     fn presence_travels_and_never_touches_the_document() {
-        let (mut cody, mut carter) = (Session::new(1, "Cody"), Session::new(2, "Carter"));
-        let frame = cody.update_presence(|p| (p.selected, p.dragging) = (vec![ClipId(1)], Some((3, 12.0)))).expect("it changed");
-        assert!(cody.update_presence(|p| p.dragging = Some((3, 12.0))).is_none(), "no change, no frame");
-        assert!(!cody.change_presence(|p| p.tool = Tool::Pointer) && cody.change_presence(|p| p.tool = Tool::Razor));
-        deliver(&mut carter, [frame]);
+        let (cody, mut carter) = (Session::new(1), Session::new(2));
+        let mut me = Presence::new(1, "Cody");
+        me.selected = vec![ClipId(1)];
+        me.dragging = Some(Drag { tracks: 3, beats: 12.0 });
+        me.cursor = Some(Cursor::Tracks { at: Point { row: 1.5, beats: 6.0 }, tool: Tool::Move });
+        deliver(&mut carter, [cody.presence_frame(&me)]);
 
         let others = carter.others();
-        assert_eq!(others.len(), 1);
-        assert_eq!((others[0].0, others[0].1.name.as_str(), others[0].1.dragging), (1, "Cody", Some((3, 12.0))));
-        assert_eq!(others[0].1.selected, [ClipId(1)]);
+        assert_eq!(others, [(1, me.clone())], "it arrives whole");
+        assert_eq!(others[0].1.tool(), Some(Tool::Move));
         assert!(carter.timeline().clips().is_empty());
         assert!(cody.others().is_empty(), "we don't list ourselves");
     }
 
     #[test]
     fn a_newcomer_catches_up_from_a_version_exchange() {
-        let (mut old, mut new) = (Session::new(1, "Old"), Session::new(2, "New"));
+        let (mut old, mut new) = (Session::new(1), Session::new(2));
         old.execute(TimelineAction::AddClip { clip: clip(1, 0, 0.0) }).unwrap();
         old.execute(TimelineAction::AddClip { clip: clip(2, 1, 4.0) }).unwrap();
 
@@ -329,9 +351,26 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_of_frame_survives_the_trip() {
+        use transport::{TransportAction, TransportError, TransportState};
+        let perf = Perf { platform: "web".into(), seconds: 1.0, frames: 60, frame_ms: 16.7, frame_p99_ms: 17.0, frame_max_ms: 18.0, long_frames: 0, renders: 3, messages_in: 1 };
+        for frame in [
+            Frame::Doc(vec![0, 1, 2, 255]),
+            Frame::Presence(vec![]),
+            Frame::Version(vec![7; 300]),
+            Frame::Transport(Update { state: TransportState::new(120.0, 64.0), now: 42 }),
+            Frame::Action(TransportAction::Seek { beats: 8.0 }),
+            Frame::Refused(TransportError::OutOfRange { beats: 99.0, length: 64.0 }),
+            Frame::Perf(perf),
+        ] {
+            assert_eq!(Frame::decode(&frame.encode()), Some(frame));
+        }
+    }
+
+    #[test]
     fn frames_that_are_not_frames_are_dropped() {
         assert_eq!(Frame::decode(&[]), None);
         assert_eq!(Frame::decode(&[99, 1, 2]), None);
-        assert_eq!(Frame::decode(&[4, b'{']), None); // a broken action
+        assert_eq!(Frame::decode(b"{\"Action\":"), None);
     }
 }
