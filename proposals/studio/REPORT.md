@@ -1,10 +1,10 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-11-30, 12:55 UTC (04:55 on thebattleship), with four of five inventories in and step 0 merged.
+Kept current by the orchestrator. Last updated: 2026-11-30, 13:10 UTC (05:10 on thebattleship): step 0, the spike and conformance are verified and merged; step 1 has started.
 
 ## Where things stand
 
-The groundwork is in place and verified: architect is published on its `lean` branch and tagged, Studio has an empty `rewrite` branch, and there is one line counter for old and new. Eight workers are running on the first independent tasks; **none of their work is verified or merged yet, and no Studio feature has been ported.** The swap has not happened and its gate is not close.
+The skeleton's first pieces are verified and merged: the workspace with its layout check (step 0), the processor graph proven small (the spike), conformance tests as a pattern, and four of five parity inventories. **No Studio feature is at parity yet**: step 1 (the engine plays a click) and the first port (music) are in progress and unverified. The swap has not happened and its gate is not close.
 
 ## Where everything is
 
@@ -22,12 +22,14 @@ The groundwork is in place and verified: architect is published on its `lean` br
 | Publish architect (`lean`, tagged) | **done, verified** | `cargo test --workspace --all-features` in the lean checkout: 68 passed, 0 failed, 5 ignored. `git ls-remote` shows `refs/heads/lean` and `refs/tags/lean-0.1.0`; `main` unchanged at `7e36656` |
 | One way to count lines | **done** | `proposals/studio/count.py`. On old Studio at `6985ad98f`: 1,361,314 non-test code lines, 218,700 test lines, 6,725 tests, 2,069,989 physical lines |
 | 0. Workspace, layout check, generator, telemetry | **done, verified, merged into `rewrite` (`4a4a2c4`)** | I ran `just ci` in the worker's tree (fmt, clippy `-D warnings` all targets, 24 tests, `cargo xtask layout`): exit 0. The worker pasted both deliberate layout failures (a bad edge; an implementation over the three-crate bound). CI file is present but not relied on: the self-hosted pool refuses pushes to non-main branches while the repo is public |
-| Spike: the typed-port processor graph | in progress (1 worker, thebattleship) | not verified |
+| Spike: the typed-port processor graph | **done, verified, merged into `rewrite` (`9c9d985`, under `spikes/processor-graph/`)** | I re-ran: 87 tests passed, clippy `-D warnings` clean, `cargo xtask layout` passes (16 crates). Verdict in its `DESIGN.md`: the plan's design holds with corrections (below) |
+| 1. Foundation contracts, transport, graph with a device, engine binary, actions over HTTP/MCP/CLI | in progress (1 worker, thebattleship, high effort) | not verified |
+| Architect `lean-0.1.1` (layout: conformance rule, per-kind cap, crates by id; architect: what the spike needed) and syncing the guide's copy | in progress (1 worker, thebattleship) | not verified; I make the tag after checking |
 | Conformance tests in daw-lite | **done, verified, merged into `studio-rewrite`** | I re-ran in the dev shell: daw-lite 87 tests passed, 0 failed; clippy all targets clean; `cargo xtask layout` passes (26 crates); the docs excerpt test passes (160) |
 | Parity inventory (`PARITY.md`) | 4 of 5 slices in (`parity/dsp.md`, `instruments.md`, `music-lighting.md`, `screens.md`); the project and engine slice is not pushed yet | each slice's line total re-counted by me with `count.py` and equal: 227,856, 167,496, 152,949, 550,323 |
 | Port: music (keyflow, chord charts, engraver, `kf`) into `features/music/` | in progress (1 worker, thebattleship), moved as is | not verified |
 | Reference baseline: the deleted dsp golden tests restored and run against the old code | in progress (1 worker, airlock) | not verified |
-| 1 to 10 | not started | |
+| 2 to 10 | not started (music, part of step 8, is being moved early because it needs nothing from the skeleton) | |
 
 ## Parity
 
@@ -106,6 +108,23 @@ So for 1.10 million of the 1.36 million lines, the estimate is roughly 620,000 t
 
 Measured by a real edit, not `touch` (under kache a touch is a restore): editing `system-clock` recompiled itself, `studio-engine` and `engine`, in 0.30 s.
 
+### What the spike proved, and what it didn't
+
+Measured on thebattleship with other builds running (`cd spikes/processor-graph && cargo bench -p graph-assembly`):
+
+| | |
+|---|---|
+| The graph's own cost | about **110 ns per processor per block** at 64 frames, 240 ns at 512 (a hand-written fixed chain: 5 ns). 100 processors at 64 frames use 0.85% of the block; 1,000 use 8.8% |
+| Typed ports | audio, MIDI, DMX and video in one graph on one clock; a wrong connection is refused as a value when the graph is built |
+| Delay compensation | parallel paths align to the sample (impulse test); MIDI, DMX and video events are shifted too |
+| No allocation | the whole graph under `assert_no_alloc` while another thread adds, removes and reconnects processors |
+| Lookahead | it is declared latency: a voice that starts before its note lands on time (found by the inventory, built in the spike) |
+| A rig | one processor that owns its chain (`rig-engine`), not a graph inside the graph |
+
+Corrections to the plan: graph changes cross to the real-time thread as a boxed change in a queue with a queue back for freeing, not as a `#[value]`; "one virtual call per processor" is really one plus one per port and connection.
+
+**Still unproven** (from its `DESIGN.md`): latency that changes while running, channel counts per port (mono, surround), running across several threads, in-place buffers, hosting real plug-ins, the video frame pool, a real device at real-time priority.
+
 ## Performance baselines
 
 In `PERF.md` on `rewrite`, with commands. Step 0, machine busy (load 23 to 38): first build 3 m 18 s; empty `target/` restored from kache 0.83 s; warm check 0.06 s; every test, warm, 0.27 s.
@@ -158,7 +177,7 @@ All reversible.
 
 | Host | Threads started | Stopped by me | Running now |
 |---|---|---|---|
-| thebattleship | 4 | 0 | 4 |
+| thebattleship | 7 | 0 | 4 |
 | airlock | 3 | 0 | 2 |
 | voyager | 2 | 0 | 2 |
 
