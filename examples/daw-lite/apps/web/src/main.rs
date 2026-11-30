@@ -11,6 +11,17 @@ use gloo_net::websocket::{Message, futures::WebSocket};
 use ui::Platform;
 
 fn main() {
+    // A panic stops the screen updating while the page still looks alive.
+    // Say what happened in the console, and tell the person to reload.
+    std::panic::set_hook(Box::new(|info| {
+        web_sys::console::error_1(&format!("PANIC: {info}").into());
+        if let Some(body) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.body()) {
+            let _ = body.insert_adjacent_html(
+                "afterbegin",
+                r#"<div style="position:fixed;inset:0 0 auto 0;z-index:99;padding:.7rem 1rem;background:#8a1c1c;color:white;font-family:system-ui">This tab hit an error and has stopped updating. <a href="" style="color:white;font-weight:700">Reload</a> to rejoin the session.</div>"#,
+            );
+        }
+    }));
     dioxus::launch(Root);
 }
 

@@ -348,43 +348,29 @@ pub fn App() -> Element {
                     for clip in clips.iter() {
                         ClipBox { key: "{clip.id.0}", clip: *clip, length, me: me.clone(), others: others.clone() }
                     }
-                    // Everyone else: their selection as they drag it, their marquee, their pointer.
+                    // Everyone else: one layer each. The layer and what's in it always
+                    // exist and are hidden when not in use. Creating and removing
+                    // keyed nodes inside this loop crashed Dioxus's diffing.
                     for (peer, person) in others.iter() {
-                        if person.dragging.is_some() {
-                            for clip in clips.iter().filter(|c| person.selected.contains(&c.id)) {
-                                div {
-                                    key: "ghost-{peer}-{clip.id.0}",
-                                    class: "ghost glide",
-                                    style: "left: {placed(clip, person, length).1 / length * 100.0}%; top: {f64::from(placed(clip, person, length).0) * ROW + 4.0}px; width: {clip.length_beats / length * 100.0}%; border-color: {colour(person.hue, 55)}",
-                                }
-                            }
-                        }
-                        if let Some(((r0, b0), (r1, b1))) = person.marquee {
-                            Marquee { key: "marquee-{peer}", corners: (r0, b0, r1, b1), length, hue: person.hue, glide: true }
-                        }
-                        if let Some((rows, beats)) = person.cursor {
-                            Pointer { key: "pointer-{peer}", rows, beats, length, razor: person.tool == Tool::Razor, name: person.name.clone(), hue: person.hue }
-                        }
+                        PersonLayer { key: "{peer}", person: person.clone(), clips: clips.clone(), length }
                     }
-                    // Our own marquee, and our own razor line (the system draws our pointer).
-                    if let Some(((r0, b0), (r1, b1))) = me.marquee {
-                        // Ours follows the real pointer, so it doesn't glide.
-                        Marquee { corners: (r0, b0, r1, b1), length, hue: me.hue, glide: false }
-                    }
-                    if let (Tool::Razor, Some((rows, beats))) = (me.tool, me.cursor) {
-                        div { class: "razor", style: "left: {beats / length * 100.0}%; top: {rows.floor() * ROW}px; background: {colour(me.hue, 60)}" }
+                    // Our own marquee and razor line (the system draws our pointer).
+                    // Ours follow the real pointer, so they don't glide.
+                    Marquee { corners: me.marquee, length, hue: me.hue, glide: false }
+                    div {
+                        class: "razor",
+                        style: match (me.tool, me.cursor) {
+                            (Tool::Razor, Some((rows, beats))) => format!("left: {}%; top: {}px; background: {}", beats / length * 100.0, rows.floor() * ROW, colour(me.hue, 60)),
+                            _ => "display: none".to_string(),
+                        },
                     }
                 }
 
                 // Time selections, over the ruler and every track.
                 for (peer, person) in others.iter() {
-                    if let Some((from, to)) = person.time_selection {
-                        div { key: "time-{peer}", class: "time glide", style: "left: {from / length * 100.0}%; width: {(to - from) / length * 100.0}%; background: hsl({person.hue} 70% 55% / .16); border-color: {colour(person.hue, 55)}" }
-                    }
+                    TimeBand { key: "{peer}", span: person.time_selection, length, hue: person.hue, mine: false }
                 }
-                if let Some((from, to)) = me.time_selection {
-                    div { class: "time", style: "left: {from / length * 100.0}%; width: {(to - from) / length * 100.0}%; background: hsl({me.hue} 70% 55% / .22); border-color: {colour(me.hue, 60)}" }
-                }
+                TimeBand { span: me.time_selection, length, hue: me.hue, mine: true }
                 if let Some(mirror) = mirror() {
                     Playhead { mirror }
                 }
@@ -464,35 +450,82 @@ fn ClipBox(clip: Clip, length: f64, me: Presence, others: Vec<(u64, Presence)>) 
     }
 }
 
-/// Someone else's pointer: an arrow with their name, or a razor line across
-/// the track when that's the tool they hold. It glides between updates.
+/// Everything drawn for one other person: the clips they're dragging (as
+/// ghosts), their marquee and their pointer. All of it glides between
+/// updates in the same way, so it stays together.
 #[component]
-fn Pointer(rows: f64, beats: f64, length: f64, razor: bool, name: String, hue: u16) -> Element {
-    let left = beats / length * 100.0;
+fn PersonLayer(person: Presence, clips: Vec<Clip>, length: f64) -> Element {
+    let ghosts: Vec<Clip> = if person.dragging.is_some() { clips.iter().filter(|c| person.selected.contains(&c.id)).copied().collect() } else { Vec::new() };
     rsx! {
-        if razor {
-            div { class: "razor glide", style: "left: {left}%; top: {rows.floor() * ROW}px; background: {colour(hue, 55)}",
-                span { class: "tag", style: "background: {colour(hue, 45)}", "{name} · razor" }
-            }
-        } else {
-            div { class: "pointer glide", style: "left: {left}%; top: {rows * ROW}px",
-                svg { width: "16", height: "20", view_box: "0 0 16 20",
-                    path { d: "M1 1 L1 15 L4.8 11.6 L7.4 17.6 L9.8 16.5 L7.2 10.7 L12.4 10.7 Z", fill: "{colour(hue, 55)}", stroke: "white", stroke_width: "1.2" }
+        div { class: "layer",
+            for clip in ghosts.iter() {
+                div {
+                    key: "{clip.id.0}",
+                    class: "ghost glide",
+                    style: "left: {placed(clip, &person, length).1 / length * 100.0}%; top: {f64::from(placed(clip, &person, length).0) * ROW + 4.0}px; width: {clip.length_beats / length * 100.0}%; border-color: {colour(person.hue, 55)}",
                 }
-                span { class: "tag", style: "background: {colour(hue, 45)}", "{name}" }
             }
+            Marquee { corners: person.marquee, length, hue: person.hue, glide: true }
+            Pointer { at: person.cursor, length, razor: person.tool == Tool::Razor, name: person.name.clone(), hue: person.hue }
         }
     }
 }
 
+/// Someone else's pointer: an arrow with their name, or a razor line across
+/// the track when that's the tool they hold. Always the same elements;
+/// hidden when they have no pointer here.
 #[component]
-fn Marquee(corners: (f64, f64, f64, f64), length: f64, hue: u16, glide: bool) -> Element {
-    let (r0, b0, r1, b1) = corners;
+fn Pointer(at: Option<(f64, f64)>, length: f64, razor: bool, name: String, hue: u16) -> Element {
+    let style = match at {
+        Some((rows, beats)) if razor => format!("left: {}%; top: {}px; background: {}", beats / length * 100.0, rows.floor() * ROW, colour(hue, 55)),
+        Some((rows, beats)) => format!("left: {}%; top: {}px", beats / length * 100.0, rows * ROW),
+        None => "display: none".to_string(),
+    };
     rsx! {
-        div {
-            class: if glide { "marquee glide" } else { "marquee" },
-            style: "left: {b0.min(b1) / length * 100.0}%; top: {r0.min(r1) * ROW}px; width: {(b1 - b0).abs() / length * 100.0}%; height: {(r1 - r0).abs() * ROW}px; border-color: {colour(hue, 60)}; background: hsl({hue} 70% 55% / .12)",
+        div { class: if razor { "razor glide" } else { "pointer glide" }, style,
+            svg { width: "16", height: "20", view_box: "0 0 16 20",
+                path { d: "M1 1 L1 15 L4.8 11.6 L7.4 17.6 L9.8 16.5 L7.2 10.7 L12.4 10.7 Z", fill: "{colour(hue, 55)}", stroke: "white", stroke_width: "1.2" }
+            }
+            span { class: "tag", style: "background: {colour(hue, 45)}", if razor { "{name} · razor" } else { "{name}" } }
         }
+    }
+}
+
+/// A marquee: two opposite corners, each rows and beats. Hidden when there
+/// isn't one.
+#[component]
+fn Marquee(corners: Option<((f64, f64), (f64, f64))>, length: f64, hue: u16, glide: bool) -> Element {
+    let style = match corners {
+        Some(((r0, b0), (r1, b1))) => format!(
+            "left: {}%; top: {}px; width: {}%; height: {}px; border-color: {}; background: hsl({hue} 70% 55% / .12)",
+            b0.min(b1) / length * 100.0,
+            r0.min(r1) * ROW,
+            (b1 - b0).abs() / length * 100.0,
+            (r1 - r0).abs() * ROW,
+            colour(hue, 60),
+        ),
+        None => "display: none".to_string(),
+    };
+    rsx! {
+        div { class: if glide { "marquee glide" } else { "marquee" }, style }
+    }
+}
+
+/// A span of time someone has selected, over the ruler and every track.
+#[component]
+fn TimeBand(span: Option<(f64, f64)>, length: f64, hue: u16, mine: bool) -> Element {
+    let style = match span {
+        Some((from, to)) => format!(
+            "left: {}%; width: {}%; background: hsl({hue} 70% 55% / {}); border-color: {}",
+            from / length * 100.0,
+            (to - from) / length * 100.0,
+            if mine { ".22" } else { ".16" },
+            colour(hue, if mine { 60 } else { 55 }),
+        ),
+        None => "display: none".to_string(),
+    };
+    rsx! {
+        div { class: if mine { "time" } else { "time glide" }, style }
     }
 }
 
@@ -542,7 +575,9 @@ h1 { font-size: 1.1rem; font-weight: 600; color: #7d8b98; margin: 0; }
    its owner's pointer. */
 .glide { transition: left 60ms linear, top 60ms linear, width 60ms linear, height 60ms linear; }
 .pointer { position: absolute; width: 0; height: 0; }
+.layer { position: absolute; inset: 0; }
 .pointer svg { position: absolute; left: -1px; top: -1px; }
+.razor svg { display: none; }
 .pointer .tag { left: 13px; top: 15px; }
 .razor { position: absolute; width: 2px; margin-left: -1px; height: 44px; }
 .razor .tag { left: 5px; top: 2px; }
