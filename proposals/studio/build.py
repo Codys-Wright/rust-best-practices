@@ -98,3 +98,37 @@ page = template.replace("/*DATA*/null", data)
 (here / "graph.html").write_text(page.replace("<!--STANDALONE-->", STANDALONE))
 (here / "graph-embed.html").write_text(page.replace("<!--STANDALONE-->", ""))
 print(f"\nwrote {here / 'graph.html'} (open it in a browser) and graph-embed.html")
+
+# A second, plain page: every feature folder by area, with what it is.
+import html
+areas = collections.OrderedDict()
+for path, folder in folders.items():
+    parts = path.split("/")
+    area = parts[1] if parts[0] == "features" else parts[0]
+    areas.setdefault(area, []).append((parts[-1] if parts[0] == "features" else "", folder))
+cards = []
+for area, features in areas.items():
+    top = f"features/{area}/" if any(name for name, _ in features) else f"{area}/"
+    cards.append(f'<h3><span class="dim">{html.escape(top.rsplit(area + "/", 1)[0])}</span>{html.escape(area)}/</h3><div class="grid">')
+    for name, folder in features:
+        crates_html = " ".join(f"<code>{html.escape(c)}</code>" for c in folder["crates"])
+        title = f"<b>{html.escape(name)}/</b>" if name else ""
+        cards.append(f'<div class="card">{title}<span class="about">{html.escape(folder["about"])}</span><div class="crates">{crates_html}</div></div>')
+    cards.append("</div>")
+FEATURES = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Studio features</title>
+<!--STANDALONE-->
+<style>
+  .sf { font-family: var(--font-sans); color: var(--foreground); font-size: 12.5px; line-height: 1.35; }
+  .sf h3 { font-family: var(--font-mono); font-size: 13px; font-weight: 600; margin: 12px 0 5px; }
+  .sf h3:first-child { margin-top: 0; }
+  .sf .dim { color: var(--muted-foreground); font-weight: 400; }
+  .sf .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 5px; }
+  .sf .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 9px; min-width: 0; }
+  .sf .card b { font-family: var(--font-mono); font-size: 12.5px; display: block; }
+  .sf .about { color: var(--foreground); }
+  .sf .crates { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 3px 6px; }
+  .sf code { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted-foreground); }
+</style></head><body><div class="sf">""" + "".join(cards) + "</div></body></html>"
+(here / "features.html").write_text(FEATURES.replace("<!--STANDALONE-->", STANDALONE.replace(".sg {", ".sf {")))
+(here / "features-embed.html").write_text(FEATURES.replace("<!--STANDALONE-->", ""))
+print("wrote features.html and features-embed.html")
