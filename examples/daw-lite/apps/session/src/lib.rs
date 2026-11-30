@@ -70,6 +70,10 @@ pub enum Tool {
     Pointer,
     /// Cuts a clip in two where it's clicked.
     Razor,
+    /// Over the ruler: selects a span of time, or seeks.
+    Time,
+    /// Dragging the selected clips.
+    Move,
 }
 
 /// What one person is doing right now. Never saved.
@@ -82,8 +86,10 @@ pub struct Presence {
     pub name: String,
     /// The colour others draw this person in, 0 to 359.
     pub hue: u16,
-    /// Where their pointer is: rows, beats.
+    /// Where their pointer is: rows, beats. Row 0 is the top of the first
+    /// track; the ruler above it has negative rows.
     pub cursor: Option<(f64, f64)>,
+    /// What their pointer would do here, which is also how it's drawn.
     pub tool: Tool,
     /// The clips they have selected.
     pub selected: Vec<ClipId>,

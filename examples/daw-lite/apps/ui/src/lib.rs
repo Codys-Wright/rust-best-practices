@@ -215,12 +215,19 @@ pub fn App() -> Element {
                     class: "ruler",
                     onmousedown: move |e| gesture.set(Some(Gesture::Time(e.element_coordinates().x / WIDTH * length))),
                     onmousemove: move |e| {
-                        if let Some(Gesture::Time(from)) = gesture() {
-                            let to = (e.element_coordinates().x / WIDTH * length).clamp(0.0, length);
-                            if (to - from).abs() > 0.25 {
-                                present(&|p| p.time_selection = Some((from.min(to).round(), from.max(to).round())));
+                        let point = e.element_coordinates();
+                        let to = (point.x / WIDTH * length).clamp(0.0, length);
+                        let selecting = gesture();
+                        present(&|p| {
+                            // The ruler is above row 0, so its rows are negative.
+                            p.cursor = Some(((point.y - RULER) / ROW, to));
+                            p.tool = Tool::Time;
+                            if let Some(Gesture::Time(from)) = selecting
+                                && (to - from).abs() > 0.25
+                            {
+                                p.time_selection = Some((from.min(to).round(), from.max(to).round()));
                             }
-                        }
+                        });
                     },
                     onmouseup: move |e| {
                         let to = e.element_coordinates().x / WIDTH * length;
@@ -232,21 +239,32 @@ pub fn App() -> Element {
                             send(Frame::Action(TransportAction::Seek { beats: to.clamp(0.0, length) }));
                         }
                     },
-                    onmouseleave: move |_| if matches!(gesture(), Some(Gesture::Time(_))) { gesture.set(None) },
+                    onmouseleave: move |_| {
+                        gesture.set(None);
+                        present(&|p| p.cursor = None);
+                    },
                     for n in 0..(length / BEATS_PER_BAR) as usize {
                         div { class: "bar", style: "left: {n as f64 * BEATS_PER_BAR / length * 100.0}%", "{n + 1}" }
                     }
                 }
 
                 div {
-                    class: if me.tool == Tool::Razor { "tracks razoring" } else { "tracks" },
+                    class: match me.tool {
+                        Tool::Razor => "tracks razoring",
+                        Tool::Move => "tracks moving",
+                        _ => "tracks",
+                    },
                     style: "height: {ROW * f64::from(TRACKS)}px",
                     onmousemove: move |e| {
                         let (rows, beats) = at(&e);
                         let (razor, moving) = (razor_held(&e), gesture());
                         present(&|p| {
                             p.cursor = Some((rows, beats));
-                            p.tool = if razor { Tool::Razor } else { Tool::Pointer };
+                            p.tool = match moving {
+                                _ if razor => Tool::Razor,
+                                Some(Gesture::Drag(..)) => Tool::Move,
+                                _ => Tool::Pointer,
+                            };
                             match moving {
                                 Some(Gesture::Drag(from_rows, from_beats)) => {
                                     p.dragging = Some((rows as i32 - from_rows as i32, (beats - from_beats).round()));
@@ -327,7 +345,12 @@ pub fn App() -> Element {
                             }
                             _ => {}
                         }
-                        present(&|p| (p.dragging, p.marquee) = (None, None));
+                        present(&|p| {
+                            (p.dragging, p.marquee) = (None, None);
+                            if p.tool == Tool::Move {
+                                p.tool = Tool::Pointer;
+                            }
+                        });
                     },
                     onmouseleave: move |_| {
                         gesture.set(None);
@@ -371,6 +394,12 @@ pub fn App() -> Element {
                     TimeBand { key: "{peer}", span: person.time_selection, length, hue: person.hue, mine: false }
                 }
                 TimeBand { span: me.time_selection, length, hue: me.hue, mine: true }
+                // Everyone else's pointer, over the ruler and the tracks alike.
+                div { class: "pointers", style: "top: {RULER + 1.0}px",
+                    for (peer, person) in others.iter() {
+                        Pointer { key: "{peer}", at: person.cursor, length, tool: person.tool, name: person.name.clone(), hue: person.hue }
+                    }
+                }
                 if let Some(mirror) = mirror() {
                     Playhead { mirror }
                 }
@@ -450,9 +479,9 @@ fn ClipBox(clip: Clip, length: f64, me: Presence, others: Vec<(u64, Presence)>) 
     }
 }
 
-/// Everything drawn for one other person: the clips they're dragging (as
-/// ghosts), their marquee and their pointer. All of it glides between
-/// updates in the same way, so it stays together.
+/// What's drawn inside the tracks for one other person: the clips they're
+/// dragging (as ghosts) and their marquee. These glide between updates in
+/// the same way their pointer does, so they stay together.
 #[component]
 fn PersonLayer(person: Presence, clips: Vec<Clip>, length: f64) -> Element {
     let ghosts: Vec<Clip> = if person.dragging.is_some() { clips.iter().filter(|c| person.selected.contains(&c.id)).copied().collect() } else { Vec::new() };
@@ -466,32 +495,49 @@ fn PersonLayer(person: Presence, clips: Vec<Clip>, length: f64) -> Element {
                 }
             }
             Marquee { corners: person.marquee, length, hue: person.hue, glide: true }
-            Pointer { at: person.cursor, length, razor: person.tool == Tool::Razor, name: person.name.clone(), hue: person.hue }
         }
     }
 }
 
-/// Someone else's pointer: an arrow with their name, or a razor line across
-/// the track when that's the tool they hold. Always the same elements;
-/// hidden when they have no pointer here.
+/// Someone else's pointer, drawn as the tool they hold: an arrow, a razor
+/// line down the track, a text beam on the ruler, or a move cross while they
+/// drag clips. Their name sits beside it.
 ///
-/// Every style here states every property it ever sets (`display`,
-/// `background`), in every state. Dioxus doesn't clear a property that
-/// drops out of the style text, so a leftover `display: none` would keep
-/// the element hidden for good.
+/// Every shape is always in the page, and the class picks which one shows.
+/// Adding a tool is a variant in `Tool`, a shape here and a line of CSS.
+///
+/// Every style here states every property it ever sets, in every state.
+/// Dioxus doesn't clear a property that drops out of the style text, so a
+/// leftover `display: none` would keep the element hidden for good.
 #[component]
-fn Pointer(at: Option<(f64, f64)>, length: f64, razor: bool, name: String, hue: u16) -> Element {
+fn Pointer(at: Option<(f64, f64)>, length: f64, tool: Tool, name: String, hue: u16) -> Element {
+    let (class, label) = match tool {
+        Tool::Pointer => ("pointer glide tool-pointer", name.clone()),
+        Tool::Razor => ("pointer glide tool-razor", format!("{name} · razor")),
+        Tool::Time => ("pointer glide tool-time", name.clone()),
+        Tool::Move => ("pointer glide tool-move", name.clone()),
+    };
     let style = match at {
-        Some((rows, beats)) if razor => format!("display: block; left: {}%; top: {}px; background: {}", beats / length * 100.0, rows.floor() * ROW, colour(hue, 55)),
-        Some((rows, beats)) => format!("display: block; left: {}%; top: {}px; background: none", beats / length * 100.0, rows * ROW),
+        // The razor cuts a whole track, so its line starts at the top of the row.
+        Some((rows, beats)) if tool == Tool::Razor => format!("display: block; left: {}%; top: {}px", beats / length * 100.0, rows.floor() * ROW),
+        Some((rows, beats)) => format!("display: block; left: {}%; top: {}px", beats / length * 100.0, rows * ROW),
         None => "display: none".to_string(),
     };
+    let (ink, edge) = (colour(hue, 55), "white");
     rsx! {
-        div { class: if razor { "razor glide" } else { "pointer glide" }, style,
-            svg { width: "16", height: "20", view_box: "0 0 16 20",
-                path { d: "M1 1 L1 15 L4.8 11.6 L7.4 17.6 L9.8 16.5 L7.2 10.7 L12.4 10.7 Z", fill: "{colour(hue, 55)}", stroke: "white", stroke_width: "1.2" }
+        div { class, style,
+            svg { class: "arrow", width: "16", height: "20", view_box: "0 0 16 20",
+                path { d: "M1 1 L1 15 L4.8 11.6 L7.4 17.6 L9.8 16.5 L7.2 10.7 L12.4 10.7 Z", fill: "{ink}", stroke: "{edge}", stroke_width: "1.2" }
             }
-            span { class: "tag", style: "background: {colour(hue, 45)}", if razor { "{name} · razor" } else { "{name}" } }
+            svg { class: "beam", width: "12", height: "20", view_box: "0 0 12 20",
+                path { d: "M2 2 Q6 2 6 5 L6 15 Q6 18 2 18 M10 2 Q6 2 6 5 M6 15 Q6 18 10 18", fill: "none", stroke: "{edge}", stroke_width: "4", stroke_linecap: "round" }
+                path { d: "M2 2 Q6 2 6 5 L6 15 Q6 18 2 18 M10 2 Q6 2 6 5 M6 15 Q6 18 10 18", fill: "none", stroke: "{ink}", stroke_width: "2", stroke_linecap: "round" }
+            }
+            svg { class: "cross", width: "22", height: "22", view_box: "0 0 22 22",
+                path { d: "M11 1 L15 6 L12.4 6 L12.4 9.6 L16 9.6 L16 7 L21 11 L16 15 L16 12.4 L12.4 12.4 L12.4 16 L15 16 L11 21 L7 16 L9.6 16 L9.6 12.4 L6 12.4 L6 15 L1 11 L6 7 L6 9.6 L9.6 9.6 L9.6 6 L7 6 Z", fill: "{ink}", stroke: "{edge}", stroke_width: "1.2", stroke_linejoin: "round" }
+            }
+            div { class: "blade", style: "background: {ink}" }
+            span { class: "tag", style: "background: {colour(hue, 45)}", "{label}" }
         }
     }
 }
@@ -569,6 +615,7 @@ h1 { font-size: 1.1rem; font-weight: 600; color: #7d8b98; margin: 0; }
 .bar { position: absolute; top: 0; bottom: 0; border-left: 1px solid #26303a; padding: 4px 6px; font-size: .7rem; color: #7d8b98; }
 .tracks { position: relative; background: #151b21; border: 1px solid #26303a; border-radius: 0 0 8px 8px; overflow: hidden; cursor: default; }
 .tracks.razoring { cursor: col-resize; }
+.tracks.moving { cursor: move; }
 .tracks > * { pointer-events: none; }
 .line { position: absolute; left: 0; right: 0; border-top: 1px solid #222b34; }
 .clip { position: absolute; height: 36px; border-radius: 6px; background: #2d6f8e; border: 1px solid #4b9cc0; box-sizing: border-box; }
@@ -579,13 +626,22 @@ h1 { font-size: 1.1rem; font-weight: 600; color: #7d8b98; margin: 0; }
    linear easing on every property, so a marquee's corner stays exactly under
    its owner's pointer. */
 .glide { transition: left 60ms linear, top 60ms linear, width 60ms linear, height 60ms linear; }
-.pointer { position: absolute; width: 0; height: 0; }
 .layer { position: absolute; inset: 0; }
-.pointer svg { position: absolute; left: -1px; top: -1px; }
-.razor svg { display: none; }
+/* Other people's pointers sit over the ruler and the tracks. Row 0 is the
+   top of the tracks; the ruler is above it. */
+.pointers { position: absolute; left: 1px; right: 1px; height: 0; pointer-events: none; }
+.pointer { position: absolute; width: 0; height: 0; }
+/* One shape per tool. All are in the page; the tool's class shows its own. */
+.pointer svg, .pointer .blade { position: absolute; display: none; }
+.tool-pointer .arrow { display: block; left: -1px; top: -1px; }
+.tool-time .beam { display: block; left: -6px; top: -10px; }
+.tool-move .cross { display: block; left: -11px; top: -11px; }
+.tool-razor .blade { display: block; left: -1px; top: 0; width: 2px; height: 44px; }
 .pointer .tag { left: 13px; top: 15px; }
+.tool-razor .tag { left: 5px; top: 2px; }
+.tool-time .tag { left: 9px; top: -8px; }
+/* Our own razor line (the system draws the rest of our pointer). */
 .razor { position: absolute; width: 2px; margin-left: -1px; height: 44px; }
-.razor .tag { left: 5px; top: 2px; }
 .tag { position: absolute; font-size: .65rem; padding: 1px 6px; border-radius: 4px; color: white; white-space: nowrap; }
 .time { position: absolute; top: 0; height: 201px; border-left: 1px solid; border-right: 1px solid; box-sizing: border-box; pointer-events: none; }
 .playhead { position: absolute; top: 0; width: 2px; margin-left: -1px; background: #4fc2ae; pointer-events: none; }
