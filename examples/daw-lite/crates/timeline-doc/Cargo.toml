@@ -11,3 +11,7 @@ kind = "impl"
 [dependencies]
 timeline.workspace = true
 loro.workspace = true
+
+[dev-dependencies]
+# The contract's promises, run against the document (tests/conformance.rs).
+timeline-conformance.workspace = true

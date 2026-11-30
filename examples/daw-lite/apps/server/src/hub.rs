@@ -158,6 +158,7 @@ mod tests {
     use timeline::{Clip, ClipId, Timeline, TimelineAction};
     use tokio::sync::broadcast::error::TryRecvError;
     use transport::{FakeTransport, TransportAction, TransportCall, TransportError, TransportState};
+    use transport_fake::InstantTransport;
 
     use super::*;
 
@@ -239,6 +240,20 @@ mod tests {
         assert_eq!(*transport, Frame::Transport(Update { state: TransportState::new(120.0, 64.0), now: 5_000 }));
         newcomer.receive(changes.to_vec());
         assert_eq!(newcomer.timeline(), timeline, "the newcomer is now up to date");
+    }
+
+    #[test]
+    fn a_newcomer_is_told_the_state_an_action_led_to() {
+        // A transport that behaves, not one that answers what it's told:
+        // what the newcomer hears must come from the Play, not from a script.
+        let transport = Arc::new(InstantTransport::new(TransportState::new(120.0, 64.0)));
+        let hub = Hub::new(HubDeps::new(transport.clone(), Arc::new(FakePlayback::new())));
+
+        hub.take_in(SENDER, &Frame::Action(TransportAction::Play).encode());
+        let answer = hub.take_in(9, &session_assembly::session(3).version().encode());
+
+        assert_eq!(answer, [Frame::Transport(Update { state: transport.state(), now: transport.now() })]);
+        assert!(transport.state().playing);
     }
 
     #[test]

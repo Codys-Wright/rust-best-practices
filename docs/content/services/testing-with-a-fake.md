@@ -145,7 +145,7 @@ And "the audio thread is told to play the result" is a comparison of calls:
 assert_eq!(rig.playback.calls(), [PlaybackCall::Follow { timeline: timeline.clone() }], "the audio thread is told to play the result");
 ```
 
-Ten tests cover every kind of frame the hub can be sent. They run in 0.00 s (`cargo test -p server`): there's no engine, no socket and no sleep in any of them.
+Eleven tests cover every kind of frame the hub can be sent. They run in 0.00 s (`cargo test -p server`): there's no engine, no socket and no sleep in any of them.
 
 ## When to write a fake by hand
 
@@ -153,9 +153,27 @@ The generated fake answers and records. It has no behaviour of its own. Write on
 
 - **a clock that moves when the test moves it** (see [Time, Randomness and Other Globals](/services/time-and-randomness/));
 - **a store that really stores**, so a test can write, read back, and check a sequence of operations without scripting each answer;
-- **a fake shared by many tests** that would otherwise repeat the same ten `on_…` lines.
+- **a fake shared by many tests** that would otherwise repeat the same ten `on_…` lines;
+- **a test about what an action leads to**, not about which calls were made.
 
-Both kinds implement the same trait, so the code under test can't tell which it was given.
+daw-lite's `transport-fake` is the first and the last: an action is checked with the contract's rule and applied at once, and the clock moves when the test calls `advance`. The hub uses it to check that a newcomer is told the state a Play led to, which a scripted answer could only pretend:
+
+```rust,ignore
+// examples/daw-lite/apps/server/src/hub.rs
+let transport = Arc::new(InstantTransport::new(TransportState::new(120.0, 64.0)));
+let hub = Hub::new(HubDeps::new(transport.clone(), Arc::new(FakePlayback::new())));
+
+hub.take_in(SENDER, &Frame::Action(TransportAction::Play).encode());
+let answer = hub.take_in(9, &session_assembly::session(3).version().encode());
+
+assert_eq!(answer, [Frame::Transport(Update { state: transport.state(), now: transport.now() })]);
+assert!(transport.state().playing);
+```
+
+Both kinds implement the same trait, so the code under test can't tell which it was given. The difference is what keeps each honest:
+
+- **A fake written by hand has behaviour, so it can drift** from the real thing. It runs the contract's conformance suite, the same promises the real implementation runs, and `cargo xtask conformance` fails if it doesn't (see [Testing: Conformance](/testing/#conformance-one-set-of-tests-every-implementation)). `transport-fake` runs the same five promises as the engine.
+- **A generated fake has no behaviour, so it can't.** It's generated from the trait, and every answer it gives is written in the test that relies on it. It runs no suite.
 
 ## Rules
 
@@ -163,4 +181,4 @@ Both kinds implement the same trait, so the code under test can't tell which it 
 - **Test the code that uses a service against the fake.** Check `calls()` as one list.
 - **Don't give an answer the test doesn't need.** A call the test didn't expect then fails loudly, with the method's name.
 - **A method that can't be faked is a sign to look at its signature** before reaching for `#[fake(skip)]`.
-- **Write a fake by hand when it has to behave**, not only answer.
+- **Write a fake by hand when it has to behave**, not only answer, and run the contract's conformance suite against it.

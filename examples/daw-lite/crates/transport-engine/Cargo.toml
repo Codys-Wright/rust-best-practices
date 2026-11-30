@@ -16,3 +16,5 @@ tokio-stream.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+# The contract's promises, run against the pair (tests/conformance.rs).
+transport-conformance.workspace = true

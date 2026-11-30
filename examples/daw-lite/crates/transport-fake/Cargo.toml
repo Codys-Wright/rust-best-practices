@@ -1,0 +1,19 @@
+[package]
+name = "transport-fake"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "A transport for tests that behaves: actions apply at once, on a clock the test moves"
+
+[package.metadata.style]
+kind = "fake"
+
+[dependencies]
+transport.workspace = true
+# `Subscription`, the type `Transport::states` returns.
+architect.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tokio-stream.workspace = true
+
+[dev-dependencies]
+transport-conformance.workspace = true

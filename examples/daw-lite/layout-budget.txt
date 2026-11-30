@@ -9,16 +9,20 @@
    2 midi-clock
    2 midi-port
    2 osc-out
-   3 playback
+   4 playback
+   0 playback-conformance
    0 server
    5 session
    3 session-assembly
    6 telemetry
-  11 timeline
+  13 timeline
+   0 timeline-conformance
    4 timeline-doc
    0 timeline-fake
-  11 transport
+  14 transport
+   0 transport-conformance
    2 transport-engine
+   0 transport-fake
    2 ui
    0 web
    0 xtask
