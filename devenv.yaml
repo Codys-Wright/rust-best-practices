@@ -1,0 +1,31 @@
+# The dev environment (devenv 2.4): `devenv shell`, or direnv through .envrc.
+# nixpkgs and rust-overlay are devenv-fleet's pins.json revisions, so the
+# stable rustc is the same store path as every fleet repo's (kache shares
+# builds). Move them only with devenv-fleet's `scripts/fleet-pins --write .`.
+#
+# rust-overlay-nightly is this repo's own: a newer overlay used only for the
+# nightly toolchain (`nightly <cmd>`), never for the default `cargo`.
+require_version: ">=2.4.0"
+inputs:
+  nixpkgs:
+    url: github:NixOS/nixpkgs/8ce4ef6cb6f871616146b9fe26d2a5ae594e94fe
+  rust-overlay:
+    url: github:oxalica/rust-overlay/5b9f1198b59bcb31c5c3250b332e7d77590e6306
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+    overlays:
+      - default
+  nixpkgs-dx:
+    url: github:NixOS/nixpkgs/d99b013d5d1931ad77fe3912ed218170dec5d9a4
+  rust-overlay-nightly:
+    url: github:oxalica/rust-overlay
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+  devenv-fleet:
+    url: github:FastTrackStudios/devenv-fleet/009001567f5469d57ea5dcaf44869d1d1543b638
+    flake: false
+imports:
+  - devenv-fleet/rust
+  - devenv-fleet/dioxus

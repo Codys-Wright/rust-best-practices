@@ -1,0 +1,8 @@
+[package]
+name = "r-patterns"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Ways to write Effect's R (a program's requirements) in Rust, std only"
+
+[dependencies]

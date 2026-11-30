@@ -1,0 +1,14 @@
+[package]
+name = "app-web"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Composition root for the browser: the notes screen over the HTTP client"
+
+[dependencies]
+notes-api.workspace = true
+notes-ui.workspace = true
+notes-http-client.workspace = true
+dioxus = { workspace = true, features = ["lib", "launch", "web"] }
+wasm-bindgen.workspace = true
+web-sys = { version = "0.3", features = ["Window", "Location"] }

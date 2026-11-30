@@ -1,0 +1,18 @@
+[package]
+name = "notes-http-client"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "A Notes implementation that calls a notes server over HTTP (native and wasm)"
+
+[dependencies]
+notes-api.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+notes-api = { workspace = true, features = ["conformance"] }
+notes-http-server.workspace = true
+notes-store.workspace = true
+axum.workspace = true
+tokio.workspace = true

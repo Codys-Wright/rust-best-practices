@@ -1,0 +1,17 @@
+[package]
+name = "notes-ui"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The notes screens (Dioxus): a use_notes() hook over NotesState, and components"
+
+[dependencies]
+notes-api.workspace = true
+notes-state.workspace = true
+# The library surface only: no renderer, no launch. The app picks those.
+dioxus = { workspace = true, features = ["lib"] }
+
+[dev-dependencies]
+dioxus-ssr.workspace = true
+notes-store.workspace = true
+tokio.workspace = true

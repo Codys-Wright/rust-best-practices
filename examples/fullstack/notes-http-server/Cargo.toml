@@ -1,0 +1,10 @@
+[package]
+name = "notes-http-server"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Serve any NotesRef over HTTP+JSON (axum)"
+
+[dependencies]
+notes-api.workspace = true
+axum.workspace = true

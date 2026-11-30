@@ -1,0 +1,40 @@
+# A fullstack Dioxus app in the service-crate shape (guides/service-crates.md):
+# one contract, implementations behind it, client state with no UI framework
+# in it, and two composition roots. See README.md.
+[workspace]
+resolver = "3"
+members = [
+    "notes-api",
+    "notes-state",
+    "notes-store",
+    "notes-http-server",
+    "notes-http-client",
+    "notes-ui",
+    "app-server",
+    "app-web",
+]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+notes-api = { path = "notes-api" }
+notes-state = { path = "notes-state" }
+notes-store = { path = "notes-store" }
+notes-http-server = { path = "notes-http-server" }
+notes-http-client = { path = "notes-http-client" }
+notes-ui = { path = "notes-ui" }
+
+# Matches the fleet's dx (devenv-fleet pins.json).
+dioxus = { version = "=0.8.0-alpha.3", default-features = false }
+dioxus-ssr = "=0.8.0-alpha.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
+tower-http = { version = "0.6", features = ["fs"] }
+# Must equal the fleet's wasm-bindgen-cli (devenv-fleet/dioxus), or dx refuses to build.
+wasm-bindgen = "=0.2.127"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
