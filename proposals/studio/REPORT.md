@@ -1,10 +1,12 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-11-30, 13:55 UTC (05:55 on thebattleship): step 1 is verified and merged; the engine plays a click.
+Kept current by the orchestrator. Last updated: 2026-11-30, 17:40 UTC: lighting is verified and merged; three workers were stopped by an account rate limit for about three hours and are resumed.
 
 ## Where things stand
 
-`rewrite` (`d9014e4`) holds a working engine: 46 crates, the full local gate green (4,204 tests passed, 0 failed, 94 ignored), and it plays a click on the beat from its command line. Music and the dsp algorithms are moved with their tests. **0 of 94 parity rows are done**: nothing can open a project yet, there are no screens, and no reference render has been compared. The swap has not happened and its gate is far off.
+`rewrite` (`32829ee`) holds a working engine and three moved areas: 60 crates, the full local gate green (4,851 tests passed, 0 failed, 98 ignored), and it plays a click on the beat from its command line. Music, the dsp algorithms and the 14 lighting libraries are moved with their tests. By `count.py` the tree holds 185,149 non-test code lines; old Studio has 1,361,314, of which 296,563 are not carried, so roughly a sixth of what has to come across is here (the new tree is formatted wider, so the true share is a little higher). **0 of 94 parity rows are done**: nothing can open a project yet, there are no screens, and no reference render has been compared. The swap has not happened and its gate is far off.
+
+**The stop, 14:24 to 17:10 UTC.** The step 2, file readers and reference workers all failed at 14:24 to 14:44 on the account's rate limit (`429 ... reset after 33h`, then `503 auth_unavailable` from the gateway). Nothing was lost: each left its work uncommitted in its worktree. You fixed sign-in at about 17:08; I resumed the same three threads, told to commit and push at every green point. Nothing ran for those three hours.
 
 ## Where everything is
 
