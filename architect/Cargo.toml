@@ -1,0 +1,11 @@
+# architect: the service macro and the few types it needs. Zero-cost by
+# design: a service is a native trait (static dispatch, no allocation), with
+# a boxed `Dyn` twin generated for the boundaries that want `dyn`.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
