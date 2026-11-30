@@ -23,7 +23,7 @@ The groundwork is in place and verified: architect is published on its `lean` br
 | One way to count lines | **done** | `proposals/studio/count.py`. On old Studio at `6985ad98f`: 1,361,314 non-test code lines, 218,700 test lines, 6,725 tests, 2,069,989 physical lines |
 | 0. Workspace, layout check, generator, telemetry | **done, verified, merged into `rewrite` (`4a4a2c4`)** | I ran `just ci` in the worker's tree (fmt, clippy `-D warnings` all targets, 24 tests, `cargo xtask layout`): exit 0. The worker pasted both deliberate layout failures (a bad edge; an implementation over the three-crate bound). CI file is present but not relied on: the self-hosted pool refuses pushes to non-main branches while the repo is public |
 | Spike: the typed-port processor graph | in progress (1 worker, thebattleship) | not verified |
-| Conformance tests in daw-lite | in progress (1 worker, thebattleship) | not verified |
+| Conformance tests in daw-lite | **done, verified, merged into `studio-rewrite`** | I re-ran in the dev shell: daw-lite 87 tests passed, 0 failed; clippy all targets clean; `cargo xtask layout` passes (26 crates); the docs excerpt test passes (160) |
 | Parity inventory (`PARITY.md`) | 4 of 5 slices in (`parity/dsp.md`, `instruments.md`, `music-lighting.md`, `screens.md`); the project and engine slice is not pushed yet | each slice's line total re-counted by me with `count.py` and equal: 227,856, 167,496, 152,949, 550,323 |
 | Port: music (keyflow, chord charts, engraver, `kf`) into `features/music/` | in progress (1 worker, thebattleship), moved as is | not verified |
 | Reference baseline: the deleted dsp golden tests restored and run against the old code | in progress (1 worker, airlock) | not verified |
@@ -142,7 +142,8 @@ All reversible.
 ## Added to the style guide tonight
 
 - `proposals/studio/count.py`: one way to count lines.
-- (in progress) conformance tests as a built pattern in daw-lite.
+- **Conformance, built**: each contract's promises are one suite that every implementation and fake runs (daw-lite: `timeline` against the document and the fake, `transport` against the controller and its fake). The Testing page, the fakes page and the skill describe what's built. Still to do: a `conformance` kind in the layout tool so the check that every implementation runs its suite is rule 7 (patch written and tested, `examples/daw-lite/tools-layout-conformance.patch`); it goes into architect's `lean` with the other layout changes as `lean-0.1.1`.
+- Found by it: the timeline fake and the real document disagree on two points the contract doesn't state (merging two edits to one clip; bytes that aren't a change). Left out of the suite and listed, not papered over.
 - To do, from step 0's report: the layout tool should take a per-kind cap (`impl-limit = 3`) so Studio's own `xtask/src/bound.rs` can go, should tell workspace crates from crates.io crates of the same name (`time`), and should expose its errors as a value; the guide should say to measure an edit with a real change, not `touch`, and that an app's end-to-end test lives in `tests/`.
 
 ## The machines
