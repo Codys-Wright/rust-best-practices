@@ -15,18 +15,27 @@ Effect<Success, Error, Requirements>
 ```
 
 ```rust
-# #[derive(Debug)] pub struct Error;
-# pub struct Requirements;
-//           requirements           success  error
-//           ▼                      ▼        ▼
-pub fn run(deps: &Requirements) -> Result<String, Error> {
-#     let _ = deps;
-#     Ok(String::new())
+# use std::sync::Arc;
+# #[derive(Debug, thiserror::Error, PartialEq)]
+# pub enum RepoError { #[error("no user with id {0}")] NotFound(u64) }
+# pub trait UserRepo: Send + Sync { fn get(&self, id: u64) -> Result<String, RepoError>; }
+# pub struct Deps { pub users: Arc<dyn UserRepo> }
+//                       requirements              success  error
+//                       ▼                         ▼        ▼
+pub fn display_name(deps: &Deps, id: u64) -> Result<String, RepoError> {
+    let name = deps.users.get(id)?;
+    Ok(name.to_uppercase())
 }
-# fn main() { assert!(run(&Requirements).is_ok()); }
+# struct OneUser;
+# impl UserRepo for OneUser { fn get(&self, id: u64) -> Result<String, RepoError> { if id == 1 { Ok("Alice".into()) } else { Err(RepoError::NotFound(id)) } } }
+# fn main() {
+# let deps = Deps { users: Arc::new(OneUser) };
+# assert_eq!(display_name(&deps, 1), Ok("ALICE".into()));
+# assert_eq!(display_name(&deps, 2), Err(RepoError::NotFound(2)));
+# }
 ```
 
-Requirements are the function's parameters (see [Requirements Management](https://effect.website/docs/v4/requirements-management/services/) until our page on it exists). This page is about the error type.
+The requirements are the services in `Deps` (see [Managing Services](/requirements-management/services/)). This page is about the error type: `RepoError` here, which lives in the same contract crate as the `UserRepo` trait that returns it (see [Crate Layout](/getting-started/crate-layout/)).
 
 > Effect's examples often fail with plain strings. Some examples here mirror that with `&str` to stay comparable. Real code never does: an error is a type (see [Creating Expected Errors](#creating-expected-errors)).
 
@@ -78,6 +87,7 @@ assert_eq!(find_user("2"), Err(UserNotFound { id: "2".into() }));
 
 **Our rules for an error type:**
 
+- **It lives in the contract crate, next to the trait that returns it.** It's part of the service's contract: implementations produce it and callers match on it, and neither has to depend on the other to do so.
 - **It's a type, never a string.** `Result<T, String>` and `Result<T, &str>` can't be matched on, only read.
 - **It carries the data a caller needs** (`id`, `status`, `retry_after`), not a sentence with the data baked into it.
 - **Its message is lowercase, without a trailing period, and says what failed**: `"no user with id {id}"`. It's shown inside other messages and logs.
@@ -142,7 +152,7 @@ Both stop at the first failure: Effect doesn't evaluate later steps, and `?` ret
 
 > **Where Rust differs.** Effect infers the union for free. In Rust you name it: one enum per boundary, a few lines each. In return, a `match` on it is checked for completeness, so adding a variant is a compile error at every caller that handles each case, rather than a case that silently goes unhandled.
 >
-> **Our rule:** one error enum per operation whose callers handle its variants differently, one per service otherwise. `eyre::Report`, `anyhow::Error` and `Box<dyn Error>` are for binaries, tests and scripts, where errors are only reported, never in a library's or service's signature.
+> **Our rule:** one error enum per operation whose callers handle its variants differently, one per service otherwise, in the service's contract crate. `eyre::Report`, `anyhow::Error` and `Box<dyn Error>` are for binaries, tests and scripts, where errors are only reported, never in a library's or service's signature.
 
 ## Exposing Errors as Values
 
