@@ -9,7 +9,7 @@ description = "The timeline contract's promises, as tests every SharedTimeline r
 # takes it as a dev-dependency and runs `suite!` (`cargo xtask conformance`
 # checks both).
 [package.metadata.style]
-kind = "library"
+kind = "conformance"
 
 [dependencies]
 timeline.workspace = true

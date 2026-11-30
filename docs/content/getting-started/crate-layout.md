@@ -233,7 +233,7 @@ Each crate says what it is:
 
 ```toml
 [package.metadata.style]
-kind = "contract"   # contract | library | impl | fake | ui | assembly | app | tool
+kind = "contract"   # contract | library | impl | fake | conformance | ui | assembly | app | tool
 ```
 
 and the check fails on any of these:
@@ -246,6 +246,8 @@ and the check fails on any of these:
 | **No process-wide instance.** Outside apps, no `static` holding a lock or a once-cell | `Daw::get()`: a dependency no manifest shows |
 | **Folders**, when the workspace turns it on: `foundation/<crate>`, `features/<area>/<feature>/<crate>`, `apps/<crate>` | a crate in a folder that says it's something else |
 | **The budget.** How many crates each crate recompiles is recorded, and may only go up on purpose | the slow widening nobody decided on |
+| **Conformance.** Every implementation of a contract runs the contract's suite (see [Testing](/testing/#conformance-one-set-of-tests-every-implementation)) | a fake, or a second engine, that quietly drifts from the promises |
+| **A cap on implementations**, when the workspace sets `impl-recompile-limit` | an implementation that recompiles too much, even when someone recorded it |
 
 | A crate of kind | may depend on |
 |---|---|
@@ -253,13 +255,14 @@ and the check fails on any of these:
 | library | contracts, libraries |
 | impl | contracts, libraries |
 | fake | contracts, libraries |
+| conformance | contracts, libraries |
 | ui | contracts, libraries, ui |
 | assembly | contracts, libraries, impls, fakes, ui |
 | app | contracts, libraries, ui, assemblies |
 
-A fake is also allowed in anyone's tests. An implementation is allowed in nobody's but an assembly's, tests included.
+A fake is also allowed in anyone's tests, and a conformance suite only in tests. An implementation is allowed in nobody's but an assembly's, tests included.
 
-**The budget** is a file, `layout-budget.txt`, written by `cargo xtask layout --record`: one line per crate with how many others recompile when it's edited. From then on the check fails when a number goes up. Two things it caught in daw-lite, both by making the mistake on purpose:
+**The budget** is a file, `layout-budget.txt`, written by `cargo xtask layout --record`: one line per crate with how many others recompile when it's edited. A dev-dependency counts the crate whose tests use it and stops there, since nothing is built on a crate's tests: an implementation used only by an assembly's tests costs that assembly, not nothing. From then on the check fails when a number goes up. Two things it caught in daw-lite, both by making the mistake on purpose:
 
 ```text
 $ cargo xtask layout          # after giving the screen crate a dependency on an assembly
@@ -279,6 +282,15 @@ cargo xtask layout --rebuilds   # print them, widest first
 ```
 
 An exception to the facade or instance rule is marked on the line, with its reason: `// layout:allow(static) the one clock every test shares`.
+
+The budget only stops a number going up unnoticed. A workspace that wants a hard number for implementations sets one, and the check then fails any implementation over it, recorded or not:
+
+```toml
+[workspace.metadata.style]
+impl-recompile-limit = 3   # itself aside: an assembly and two apps
+```
+
+Crates are told apart by folder, not by name, so a workspace crate called `time` is never confused with crates.io's `time`. A workspace with a rule of its own calls `layout::check_all`, which returns the problems as values, and adds its own to the list before printing them with `layout::report`. That's one load and one exit code.
 
 The first real thing the stricter check found was in this guide's own example: the screen crate reached the document's implementation through the session. Fixing it (the session now holds the contract's `SharedTimeline`, and a small assembly picks the real document) took editing the document from recompiling five crates to recompiling itself, that assembly and the apps.
 

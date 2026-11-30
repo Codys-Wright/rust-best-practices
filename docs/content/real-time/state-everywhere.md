@@ -70,7 +70,7 @@ loop {
 }
 ```
 
-You don't write any of this. A field marked `#[state]` in an [`#[architect::processor]`](/real-time/controller-processor/#declare-how-each-field-crosses) struct gets the slot, the pump and the channel: the processor calls `self.state.set(next)`, and the controller has `state()` and `subscribe_state()`.
+You don't write any of this. A field marked `#[state]` in an [`#[architect::processor]`](/real-time/controller-processor/#declare-how-each-field-crosses) struct gets the slot, the pump and the channel: the processor calls `self.state.set(next)` (and `state()` reads back what it set), and the controller has `state()`, `subscribe_state()`, and `wait_for_state(value, within)` for a test that drives the processor by hand.
 
 A subscriber never polls. It waits, and is woken:
 

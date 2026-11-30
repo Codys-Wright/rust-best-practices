@@ -9,7 +9,7 @@ description = "The playback contract's promises, as tests every Playback runs"
 # it as a dev-dependency and runs `suite!` (`cargo xtask conformance`
 # checks both).
 [package.metadata.style]
-kind = "library"
+kind = "conformance"
 
 [dependencies]
 playback.workspace = true

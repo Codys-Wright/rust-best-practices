@@ -172,7 +172,7 @@ assert!(transport.state().playing);
 
 Both kinds implement the same trait, so the code under test can't tell which it was given. The difference is what keeps each honest:
 
-- **A fake written by hand has behaviour, so it can drift** from the real thing. It runs the contract's conformance suite, the same promises the real implementation runs, and `cargo xtask conformance` fails if it doesn't (see [Testing: Conformance](/testing/#conformance-one-set-of-tests-every-implementation)). `transport-fake` runs the same five promises as the engine.
+- **A fake written by hand has behaviour, so it can drift** from the real thing. It runs the contract's conformance suite, the same promises the real implementation runs, and `cargo xtask layout` fails if it doesn't (see [Testing: Conformance](/testing/#conformance-one-set-of-tests-every-implementation)). `transport-fake` runs the same five promises as the engine.
 - **A generated fake has no behaviour, so it can't.** It's generated from the trait, and every answer it gives is written in the test that relies on it. It runs no suite.
 
 ## Rules
