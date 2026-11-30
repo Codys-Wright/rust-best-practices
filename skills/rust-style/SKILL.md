@@ -122,7 +122,8 @@ Read: `observability/performance.md`.
 ## Tests
 
 - Does each crate have the tests its kind owes (the table in `testing/_index.md`): rules with plain values, consumers against fakes, gestures as pure functions, processors by hand with the allocator counting?
-- Does every implementation of a contract, fakes included, run the same **conformance** tests?
+- Does every implementation of a contract, a fake written by hand included, run the contract's **conformance** suite: `<contract>-conformance` as a dev-dependency, and one `<contract>_conformance::suite!(…)` line in a test? Does `cargo xtask conformance` pass? (A generated fake runs none: it has no behaviour of its own.)
+- New contract trait with an implementation: does it have a suite, a library beside the contract with one `pub fn` per promise taking a way to make one (a `Rig` when the work happens on another thread, which lets time pass without sleeping), and a `suite!` that runs them all? Or is the trait marked `// conformance:none.` with the reason?
 - For a port: were the old tests ported first, and does the crate have at least the tests it had?
 - Was each new check seen to **fail** once, for the right reason?
 - Does anything shared by several devices have a convergence test with lost messages?
