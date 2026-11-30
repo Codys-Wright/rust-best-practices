@@ -26,7 +26,8 @@ The skeleton's first pieces are verified and merged: the workspace with its layo
 | 1. Foundation contracts, transport, graph with a device, engine binary, actions over HTTP/MCP/CLI | in progress (1 worker, thebattleship, high effort) | not verified |
 | Architect `lean-0.1.1` (layout: conformance rule, per-kind cap, crates by id; architect: what the spike needed) and syncing the guide's copy | in progress (1 worker, thebattleship) | not verified; I make the tag after checking |
 | Conformance tests in daw-lite | **done, verified, merged into `studio-rewrite`** | I re-ran in the dev shell: daw-lite 87 tests passed, 0 failed; clippy all targets clean; `cargo xtask layout` passes (26 crates); the docs excerpt test passes (160) |
-| Parity inventory (`PARITY.md`) | 4 of 5 slices in (`parity/dsp.md`, `instruments.md`, `music-lighting.md`, `screens.md`); the project and engine slice is not pushed yet | each slice's line total re-counted by me with `count.py` and equal: 227,856, 167,496, 152,949, 550,323 |
+| Parity inventory | **all 5 slices in and merged** (`parity/project.md`, `dsp.md`, `instruments.md`, `music-lighting.md`, `screens.md`) | each slice's line total re-counted by me with `count.py` and equal; the five sum to 1,361,313 of old Studio's 1,361,314 |
+| `PARITY.md`: one row per feature, from the five slices; the plan corrected for what they found | in progress (1 worker, thebattleship) | not verified |
 | Port: music (keyflow, chord charts, engraver, `kf`) into `features/music/` | in progress (1 worker, thebattleship), moved as is | not verified |
 | Reference baseline: the deleted dsp golden tests restored and run against the old code | in progress (1 worker, airlock) | not verified |
 | 2 to 10 | not started (music, part of step 8, is being moved early because it needs nothing from the skeleton) | |
@@ -82,7 +83,17 @@ Full list: `proposals/studio/parity/screens.md` (with every MCP tool, CLI comman
 5. **Nothing pins the program-facing surface**: 39 MCP tools and about 580 action names, with no golden list. The rewrite needs a dump from the old app checked in before screens are rebuilt.
 6. The file-format test suites were also deleted on 2026-10-24, and the MIDI editor's 1,041 tests never came into the monorepo. iOS is a platform today and the plan has no iOS app. OSC doesn't exist today, so it is new, not parity.
 
-### Across the four slices so far
+### What the project, engine and session inventory found (262,689 lines, plus the repository's tools)
+
+Full list: `proposals/studio/parity/project.md` (78 feature rows, and today's action ids for a golden list).
+
+1. **The engine does know about setlists today.** Several songs play on one output and the next starts on its exact sample. So the default "the shell hands the engine a project" is not enough: the engine must at least accept a queued next project and hand over on the sample. Changed default, see decisions.
+2. **26 behaviours have no folder in the plan**, among them: mix snapshots and blind A/B, agent listening and measurement, the render worker process, the phones bus, key and transposition, the vocal leveler's editing side, RPP export, VST3 hosting, engine extensions, per-project key/value state, checkpoints and autosave, and the engine running in the browser. `PARITY.md` gives each a row.
+3. **Every project contract is wider than the plan says** (tracks carry lanes, comps, ten kinds of group, record arm, monitoring; automation has eleven envelope types; the MIDI item has 54 edit methods).
+4. **There is no one-shot render command in the old engine.** A reference render means building the old tree in a separate checkout, starting it headless and calling `MIX_RENDER` over MCP. The recipe is written down; no reference render has been made yet.
+5. Saved documents already have versions on users' disks (schema 4 engine documents, three older `.session` generations), so migration is needed for the first release, not the second. About 40 tests today pass by returning early when a file or plug-in is missing.
+
+### Across all five slices
 
 | Slice | Old code lines | Estimated after | Of which simply not carried |
 |---|---|---|---|
@@ -90,6 +101,7 @@ Full list: `proposals/studio/parity/screens.md` (with every MCP tool, CLI comman
 | instruments | 167,496 | about 91,000 | 34,700 |
 | music, lighting | 152,949 | about 146,000 (ported nearly as is) | about 6,300 |
 | screens, control, adapters, frame | 550,323 | about 190,000 to 230,000 | about 191,000 (Frame, shell, REAPER) |
+| project, engine, session, apps | 262,689 | see `parity/project.md` (per-feature estimates) | small |
 
 So for 1.10 million of the 1.36 million lines, the estimate is roughly 620,000 to 660,000. About 230,000 of that drop is code that leaves (Frame, the shell, REAPER, dead code), not code made smaller. Since your message at 12:45 these are no longer targets.
 
@@ -145,7 +157,8 @@ All reversible.
 5. **Line counts use non-test code lines**, not physical lines. The plan's "1.94 million" is physical lines; by this counter old Studio is 1.36 million lines of non-test code. Both numbers are kept.
 6. **The processor-graph spike lives in `spikes/processor-graph/` on its own branch**, as its own small workspace, so it can't collide with step 0. Step 1 copies what it proves into `foundation/`.
 7. **Parity is inventoried at `6985ad98f`**, the commit the plan measured, not at GitHub's newer `main`. Whatever landed on `main` since then has to be looked at before any swap.
-8. Defaults from the brief are in force (track ids in `track`; sound split per family; processors static behind `dyn`; play rate on every item; the shell hands the engine a project).
+9. **Changed default: setlists.** The brief's default was "the engine doesn't know what a setlist is". The inventory shows today's engine plays a set on one output with sample-exact hand-over. New default: the engine knows nothing of setlists as data, but accepts a queued next project and hands over on the sample.
+8. The other defaults from the brief are in force (track ids in `track`; sound split per family; processors static behind `dyn`; play rate on every item; the shell hands the engine a project).
 
 ## Blocked on you
 
@@ -177,7 +190,7 @@ All reversible.
 
 | Host | Threads started | Stopped by me | Running now |
 |---|---|---|---|
-| thebattleship | 7 | 0 | 4 |
+| thebattleship | 8 | 0 | 4 |
 | airlock | 3 | 0 | 2 |
 | voyager | 2 | 0 | 2 |
 
