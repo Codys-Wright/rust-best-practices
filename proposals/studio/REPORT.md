@@ -1,12 +1,23 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-12-01, 04:00 UTC: the project contracts are merged and six of seven sessions null against the old engine's plain renders.
+Kept current by the orchestrator. Last updated: 2026-12-01, 12:00 UTC: the session on disk, the views, comping, the lighting contracts and signal hosting are merged; five contract branches are being integrated by one worker.
 
 ## Where things stand
 
-`rewrite` (`3005f72`) is 139 crates and about 452,000 non-test code lines (about 43% of the roughly 1.06M to carry; counted at `ef23d60`, before the contracts). The engine plays a project built from actions and opens a REAPER project, now carrying tempo, markers and regions, strips, sends, effect slots and envelopes. Contracts in place: time, processor, audio, midi, dmx, video, transport, track, item, audio-item, media, project, tempo-map, marker, routing, mixer, fx-chain, automation, timeline. Moved with their tests: music, the dsp algorithms and their faces (`<name>-dsp`, `<name>-view`), lighting, the project file readers, signal (the composer: `features/signal/`), the sampler voice engine, NAM, control, the UI kit and plug-in shell. **0 of 94 parity rows are marked done.** The swap has not happened and its gate is far off.
+`rewrite` (`633d738`) is 167 crates and 510,197 non-test code lines (about 48% of the roughly 1.06M to carry). The engine plays a project built from actions, opens a REAPER project and a session folder, saves a `.session` text file from its history, and plays the active comp and take. **0 of 94 parity rows are marked done.** The swap has not happened and its gate is far off.
 
-**Running now (nine workers; eight on thebattleship, one on airlock):** the views onto the contracts (`rw/port-views`); the session on disk (`rw/session-format`); comping, with takes folded in (`rw/takes-comping`); session and control contracts and the action coverage table (`rw/session-control-contracts`); MIDI items, item timebase and the item gaps (`rw/midi-timebase`); groups and VCAs, mix snapshots, track templates, render (`rw/mix-contracts`); engine contracts: graph, plug-in host, parameters, MIDI devices, recording, set playback (`rw/engine-contracts`); lighting contracts (`rw/lighting-contracts`); the sampler's hosting half, the synth, signal as a processor, the amp models (airlock, `rw/signal-hosting`).
+Merged since the last update, each gated on `cargo check --workspace --all-targets`, `cargo xtask layout` and the changed crates' tests:
+- **Views on the contracts**: mixer-view and its view model, the arrangement (timeline-view and its view model), the MIDI editor's core; 52 tests pass. The painted mixer, panels and most of studio-ui are still skipped (old engine client, session sync, the shell, a keymap).
+- **Comping**: independent of items (it depends on no workspace crate); takes are comping owned by an item; the engine plays what sounds; 148 tests in the changed crates.
+- **The session on disk**: `session-text` (Styx), `session-history` (Turso, embedded, the source of truth), `loro-project`; `engine new/open/save/import`; 96 tests. A new field in the project is a compile error in the text writer until it is written. Left out on purpose: branches and checkpoints, the blob store, compression, migration of old `.session` files.
+- **Lighting contracts**: fixture, patch, show, dmx-out (with fake and conformance), and the lighting item kind with its Daslight round trip. The lighting crates' tests ran on Linux for the first time: 726 passed, 0 failed, 5 ignored. `lighting-vocabulary` was removed after its types moved into the contracts (an 11-line doc comment with no dependents; my first commit said it was removed when the command had failed, and a second commit did it).
+- **Signal hosting**: `sampler-bank`, `sampler-engine`, `synth-dsp`, `synth-engine`, `signal-engine` (a chain as one processor), `amp-sim-dsp`; the three processors' tests: 22 passed.
+
+**Running now:** one worker integrating five branches that conflict with each other and with `rewrite` in the project document, `item` and the engine assembly, in order: session and control contracts, engine contracts, mixing and render, MIDI and timebase, video items (`rw/integrate-contracts`); the editing-tools contracts, drum editing first (`rw/editing-tools`).
+
+**Contract coverage, first measurement** (taken on the session-control branch, before comping, MIDI, video, mixing, engine and lighting were counted): of the old engine's 290 actions, 76 covered, 209 missing, 5 not carried. Largest missing groups: drum editing 45, view 22, render 21, comping 15, signal 13, track marks 12, mix variants 12, project file 12, setlist 12, history 7. To be regenerated after the integration.
+
+**One assumption blocks three item kinds from playing:** the item contract's player part promises an audio output wired to the track fader, so MIDI, video and lighting items have contracts but cannot be registered as kinds in the engine. To fix after the integration.
 
 **Contracts first (you, 2026-12-01):** finish every contract so the rest is implementation. "Finished" is measured: `reference/6985ad98f/ACTION-COVERAGE.md` (being generated) has no old action marked missing, and the views' "unavailable" list is empty.
 
