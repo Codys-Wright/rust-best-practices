@@ -60,7 +60,7 @@ fn platform() -> Platform {
         });
     }
 
-    Platform { peer, name: format!("Guest {}", peer % 1000), send, incoming: Rc::new(RefCell::new(Some(incoming))), now_micros, next_frame }
+    Platform { kind: "web", peer, name: format!("Guest {}", peer % 1000), send, incoming: Rc::new(RefCell::new(Some(incoming))), now_micros, next_frame }
 }
 
 fn now_micros() -> f64 {

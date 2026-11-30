@@ -12,15 +12,20 @@
 //!   time selections): in the session, sent at a steady rate, never saved.
 //! - **Room** (the transport): mirrored from the engine.
 //! - **View** (the gesture this window is in the middle of): a local signal.
+//! - **Measurement** (frames per second, re-renders): counted here, shown on
+//!   the bottom line and sent to the engine, which reports it. See [`perf`].
+
+pub mod perf;
 
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 
 use dioxus::prelude::*;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures_util::StreamExt;
-use session::{Frame, Presence, Session, Tool};
-use timeline::{Clip, ClipId, TRACKS, TimelineAction};
-use transport::{Micros, TransportAction, TransportState, Update};
+use perf::FrameMeter;
+use session::{Frame, Perf, Presence, Session, Tool};
+use timeline::{Clip, ClipId, TRACKS, TimelineAction, TimelineError};
+use transport::{Micros, TransportAction, TransportError, TransportState, Update};
 
 const WIDTH: f64 = 800.0;
 const ROW: f64 = 44.0;
@@ -36,6 +41,8 @@ const HEARTBEAT_FRAMES: u32 = 120;
 /// What the screen needs from wherever it's running.
 #[derive(Clone)]
 pub struct Platform {
+    /// What this is running as: "web" or "desktop". Measurements are split by it.
+    pub kind: &'static str,
     /// Different for every participant.
     pub peer: u64,
     pub name: String,
@@ -54,6 +61,16 @@ pub struct Platform {
 struct Mirror {
     state: TransportState,
     clock_offset: f64,
+}
+
+/// Something the person asked for that didn't happen. Kept as the error
+/// itself, and turned into words only where it's drawn.
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+enum Refusal {
+    #[error("{0}")]
+    Timeline(#[from] TimelineError),
+    #[error("{0}")]
+    Transport(#[from] TransportError),
 }
 
 /// View state: what this window's pointer is in the middle of.
@@ -99,11 +116,26 @@ pub fn App() -> Element {
 
     let mut session = use_signal(|| Session::new(platform.peer, platform.name.clone()));
     let mut mirror = use_signal(|| None::<Mirror>);
-    let mut refused = use_signal(|| None::<String>);
+    let mut refused = use_signal(|| None::<Refusal>);
     let mut gesture = use_signal(|| None::<Gesture>);
     let mut made = use_signal(|| 0u64);
     let mut heartbeat = use_signal(|| 0u32);
     let mut presence_changed = use_hook(|| CopyValue::new(false));
+
+    // Measurement. Not a signal: counting a render mustn't cause one.
+    let mut meter = use_hook(|| CopyValue::new(FrameMeter::new(platform.kind, now())));
+    let mut perf = use_signal(|| None::<Perf>);
+    meter.write().rendered();
+    use_future(move || async move {
+        loop {
+            next_frame().await;
+            let report = meter.write().frame(now());
+            if let Some(report) = report {
+                send(Frame::Perf(report.clone()));
+                perf.set(Some(report)); // only the line that shows it re-renders
+            }
+        }
+    });
 
     // Frames in. Everything that arrived since we last looked is taken as one batch.
     let incoming = platform.incoming.clone();
@@ -117,12 +149,13 @@ pub fn App() -> Element {
                     arrived.push(more);
                 }
                 let frames: Vec<Frame> = arrived.iter().filter_map(|bytes| Frame::decode(bytes)).collect();
+                meter.write().took_in(frames.len());
                 for frame in &frames {
                     match frame {
                         Frame::Transport(Update { state, now: engine_now }) => {
                             mirror.set(Some(Mirror { state: *state, clock_offset: *engine_now as f64 - now() }));
                         }
-                        Frame::Refused(why) => refused.set(Some(why.clone())),
+                        Frame::Refused(why) => refused.set(Some((*why).into())),
                         _ => {}
                     }
                 }
@@ -188,7 +221,7 @@ pub fn App() -> Element {
         let done = session.write().execute_all(actions);
         match done {
             Ok(frame) => send(frame),
-            Err(why) => refused.set(Some(why.to_string())),
+            Err(why) => refused.set(Some(why.into())),
         }
     };
     let mut new_id = move || {
@@ -458,6 +491,21 @@ pub fn App() -> Element {
             if let Some(why) = refused() {
                 p { class: "refused", onclick: move |_| refused.set(None), "Refused: {why}" }
             }
+            PerfLine { perf }
+        }
+    }
+}
+
+/// How this screen has been performing over the last second. Its own
+/// component, so a new report re-renders one line and nothing else.
+#[component]
+fn PerfLine(perf: Signal<Option<Perf>>) -> Element {
+    let Some(perf) = perf() else { return rsx! { p { class: "perf", "measuring…" } } };
+    let per_second = |count: u32| f64::from(count) / perf.seconds;
+    rsx! {
+        p { class: if perf.long_frames > 0 { "perf slow" } else { "perf" },
+            "{perf.fps():.0} fps · frame {perf.frame_ms:.1} ms, 99% under {perf.frame_p99_ms:.1}, longest {perf.frame_max_ms:.1} · "
+            "{perf.long_frames} long · {per_second(perf.renders):.0} renders/s · {per_second(perf.messages_in):.0} messages/s"
         }
     }
 }
@@ -666,4 +714,6 @@ button:disabled { opacity: .35; cursor: default; }
 label { margin-left: auto; color: #a9b6c2; }
 .hint { color: #7d8b98; font-size: .85rem; }
 .refused { color: #f08a5d; cursor: pointer; }
+.perf { color: #56626e; font: .72rem ui-monospace, monospace; margin-top: 1.2rem; }
+.perf.slow { color: #f0b45d; }
 "#;

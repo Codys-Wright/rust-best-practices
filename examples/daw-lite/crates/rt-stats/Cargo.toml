@@ -8,5 +8,10 @@ description = "Timing measurements a real-time thread can record without allocat
 [package.metadata.style]
 kind = "library"
 
+[features]
+default = ["std"]
+# `Timed` reads the clock, which needs std. The recorder and reader don't.
+std = []
+
 [dependencies]
 serde = { workspace = true }

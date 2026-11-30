@@ -11,6 +11,7 @@ kind = "impl"
 [dependencies]
 transport.workspace = true
 rtrb.workspace = true
+triple_buffer.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 

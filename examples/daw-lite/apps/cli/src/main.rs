@@ -82,11 +82,27 @@ fn main() -> Result<(), String> {
         Some("osc") => osc(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(9000)),
         Some("stats") => {
             let stats: Value = ureq::get(&format!("{}/stats", engine())).call().map_err(|e| format!("the engine is unreachable: {e}"))?.into_json().map_err(|e| e.to_string())?;
-            let audio = &stats["audio_blocks"];
-            println!("audio blocks   {} processed, {} over budget", audio["blocks"], audio["over_budget"]);
-            println!("block time     mean {:.1} µs, half under {} µs, 99% under {} µs, longest {:.0} µs", audio["mean_micros"].as_f64().unwrap_or(0.0), audio["p50_micros"], audio["p99_micros"], audio["max_micros"].as_f64().unwrap_or(0.0));
-            println!("clips sounding {}", stats["clips_sounding"]);
-            println!("midi messages  {}", stats["midi_messages"]);
+            let number = |value: &Value| value.as_f64().unwrap_or(0.0);
+            println!("{:<18} {:>8} {:>8} {:>10} {:>10} {:>10} {:>6} {:>8}", "", "load", "peak", "mean", "99% under", "longest", "over", "latency");
+            for meter in stats["processors"].as_array().into_iter().flatten() {
+                let s = &meter["stats"];
+                println!(
+                    "{:<18} {:>7.3}% {:>7.2}% {:>7.1} µs {:>7.0} µs {:>7.0} µs {:>6.0} {:>8.0}",
+                    meter["name"].as_str().unwrap_or("?"),
+                    number(&s["load_percent"]),
+                    number(&s["peak_load_percent"]),
+                    number(&s["mean_micros"]),
+                    number(&s["p99_micros"]),
+                    number(&s["max_micros"]),
+                    number(&s["over_budget"]),
+                    number(&meter["latency_frames"]),
+                );
+            }
+            let (frames, rate) = (number(&stats["latency_frames"]), number(&stats["sample_rate"]).max(1.0));
+            println!("\nblocks             {}", stats["processors"][0]["stats"]["blocks"]);
+            println!("total latency      {frames} frames ({:.2} ms)", frames / rate * 1_000.0);
+            println!("clips sounding     {}", stats["clips_sounding"]);
+            println!("midi messages      {}", stats["midi_messages"]);
             Ok(())
         }
         _ => Err("usage: daw list | do <action> [field=value…] | mcp | osc [port] | stats".into()),

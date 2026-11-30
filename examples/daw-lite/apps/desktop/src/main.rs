@@ -85,7 +85,7 @@ fn platform() -> Platform {
         // Only if the screen were built twice: a link to nowhere.
         None => (futures_channel::mpsc::unbounded().0, futures_channel::mpsc::unbounded().1),
     };
-    Platform { peer, name: format!("Desktop {}", peer % 1000), send, incoming: Rc::new(RefCell::new(Some(incoming))), now_micros, next_frame }
+    Platform { kind: "desktop", peer, name: format!("Desktop {}", peer % 1000), send, incoming: Rc::new(RefCell::new(Some(incoming))), now_micros, next_frame }
 }
 
 fn now_micros() -> f64 {

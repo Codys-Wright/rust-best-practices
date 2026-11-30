@@ -52,3 +52,40 @@ fn invalid_actions_are_refused_before_they_reach_the_audio_thread() {
     assert_eq!(controller.execute(Stop), Err(TransportError::NotPlaying));
     assert_eq!(controller.execute(Seek { beats: 99.0 }), Err(TransportError::OutOfRange { beats: 99.0, length: 16.0 }));
 }
+
+#[tokio::test]
+async fn the_latest_state_arrives_however_fast_it_changes() {
+    let (controller, mut processor) = transport(TransportState::new(120.0, 64.0), RATE);
+    let mut state = controller.subscribe();
+
+    // A thousand state changes, far faster than anything reads them. The
+    // processor applies what's queued itself, so the controller's check
+    // (against the state as subscribers last saw it) isn't in the way.
+    let mut expected = 0.0;
+    for n in 1..=1_000 {
+        expected = f64::from(n % 60);
+        while controller.execute(Seek { beats: expected }).is_err() {
+            processor.process(BLOCK);
+        }
+        processor.process(BLOCK);
+    }
+
+    // Subscribers may skip states in between. They always end on the last.
+    while state.borrow_and_update().anchor_beats != expected {
+        tokio::time::timeout(Duration::from_secs(2), state.changed()).await.expect("the last state arrives").unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_action_is_checked_against_what_was_already_sent() {
+    let (controller, mut processor) = transport(TransportState::new(120.0, 16.0), RATE);
+
+    // Two Plays before the audio thread has run once. The state everyone
+    // sees still says "stopped", but the second must be refused.
+    assert_eq!(controller.execute(Play), Ok(()));
+    assert_eq!(controller.execute(Play), Err(TransportError::AlreadyPlaying));
+    // And a Stop right behind the Play is accepted.
+    assert_eq!(controller.execute(Stop), Ok(()));
+
+    assert!(!processor.process(BLOCK).playing, "play then stop, both applied");
+}

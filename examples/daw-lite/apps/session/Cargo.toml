@@ -15,3 +15,4 @@ transport.workspace = true
 loro.workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
+tracing.workspace = true

@@ -13,7 +13,7 @@ use loro::{LoroValue, awareness::EphemeralStore};
 use serde::{Deserialize, Serialize};
 use timeline::{ClipId, Timeline, TimelineAction, TimelineError};
 use timeline_doc::TimelineDoc;
-use transport::{TransportAction, Update};
+use transport::{TransportAction, TransportError, Update};
 
 /// Presence entries expire if their owner goes quiet for this long.
 pub const PRESENCE_TIMEOUT_MS: i64 = 6_000;
@@ -31,8 +31,42 @@ pub enum Frame {
     Transport(Update),
     /// Ask the engine to run a transport action.
     Action(TransportAction),
-    /// The engine refused an action, and why.
-    Refused(String),
+    /// The engine refused an action, and why: the error itself, so whoever
+    /// shows it decides the words.
+    Refused(TransportError),
+    /// How one screen has been performing, for the engine to report.
+    Perf(Perf),
+}
+
+/// Measurement: one screen's last second or so. Each screen measures
+/// itself and sends this to the engine, which turns it into metrics, so
+/// a browser tab needs no telemetry code of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Perf {
+    /// "web" or "desktop".
+    pub platform: String,
+    /// How long this covers, in seconds.
+    pub seconds: f64,
+    /// Frames drawn in that time.
+    pub frames: u32,
+    /// The usual time between frames, in milliseconds (the median).
+    pub frame_ms: f64,
+    /// 99 in 100 frames came sooner than this.
+    pub frame_p99_ms: f64,
+    pub frame_max_ms: f64,
+    /// Frames that took more than half again as long as usual: each is a
+    /// visible stutter.
+    pub long_frames: u32,
+    /// How many times the screen's root re-rendered.
+    pub renders: u32,
+    /// Frames (messages) taken in from the session.
+    pub messages_in: u32,
+}
+
+impl Perf {
+    pub fn fps(&self) -> f64 {
+        if self.seconds > 0.0 { f64::from(self.frames) / self.seconds } else { 0.0 }
+    }
 }
 
 impl Frame {
@@ -43,7 +77,8 @@ impl Frame {
             Frame::Version(bytes) => (2, bytes.clone()),
             Frame::Transport(update) => (3, serde_json::to_vec(update).unwrap_or_default()),
             Frame::Action(action) => (4, serde_json::to_vec(action).unwrap_or_default()),
-            Frame::Refused(why) => (5, why.clone().into_bytes()),
+            Frame::Refused(why) => (5, serde_json::to_vec(why).unwrap_or_default()),
+            Frame::Perf(perf) => (6, serde_json::to_vec(perf).unwrap_or_default()),
         };
         [&[tag], body.as_slice()].concat()
     }
@@ -57,7 +92,8 @@ impl Frame {
             2 => Frame::Version(body.to_vec()),
             3 => Frame::Transport(serde_json::from_slice(body).ok()?),
             4 => Frame::Action(serde_json::from_slice(body).ok()?),
-            5 => Frame::Refused(String::from_utf8(body.to_vec()).ok()?),
+            5 => Frame::Refused(serde_json::from_slice(body).ok()?),
+            6 => Frame::Perf(serde_json::from_slice(body).ok()?),
             _ => return None,
         })
     }
@@ -221,10 +257,13 @@ impl Session {
                         }
                     }
                 }
-                Frame::Transport(_) | Frame::Action(_) | Frame::Refused(_) => {}
+                Frame::Transport(_) | Frame::Action(_) | Frame::Refused(_) | Frame::Perf(_) => {}
             }
         }
         if !changes.is_empty() {
+            // One import per batch, however many changes arrived: the counter
+            // and the histogram together prove it.
+            tracing::debug!(monotonic_counter.document_imports = 1_u64, histogram.import_changes = changes.len() as u64, "imported");
             self.doc.import_all(&changes);
         }
         replies

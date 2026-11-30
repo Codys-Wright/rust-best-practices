@@ -15,7 +15,8 @@
 //! Environment: DAW_BIND (127.0.0.1:8191), DAW_OSC (127.0.0.1:9000, or
 //! "off"), DAW_UI (the built web UI to serve at /), DAW_SESSION (daw-lite),
 //! DAW_REACH (internet; "local" contacts no outside server; "off" for no
-//! gossip at all).
+//! gossip at all), RUST_LOG (what's printed; `info`),
+//! OTEL_EXPORTER_OTLP_ENDPOINT (where spans and metrics are exported, if set).
 
 use std::{convert::Infallible, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
 
@@ -32,16 +33,22 @@ use session::{Frame, Session};
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{Stream, wrappers::WatchStream};
 use transport::{TransportAction, TransportError, TransportState, Update};
-use assembly::{ClipPlayerController, TransportController};
+use assembly::{ClipPlayerController, Meter, TransportController};
+use tracing::Instrument;
+
+mod telemetry;
+
+const SAMPLE_RATE: u32 = 48_000;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    tracing_subscriber::fmt().init();
+    // Kept until `main` returns: dropping it sends what's still queued.
+    let _telemetry = telemetry::init("daw-engine").map_err(std::io::Error::other)?;
     let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.into());
 
     let engine = assembly::start(assembly::Config {
         song: TransportState::new(120.0, 64.0), // 16 bars of 4/4
-        sample_rate: 48_000,
+        sample_rate: SAMPLE_RATE,
         block_frames: 256,
         osc_target: var("DAW_OSC", "127.0.0.1:9000").parse().ok(),
     });
@@ -51,12 +58,22 @@ async fn main() -> std::io::Result<()> {
         .route("/state", get(state))
         .route("/actions", get(|| async { Json(transport::action_schema()) }))
         .with_state(engine.transport.clone());
-    let (audio, clips, midi_sent) = (engine.audio, engine.clips.clone(), engine.midi_sent);
+    let (clips, midi_sent) = (engine.clips.clone(), engine.midi_sent);
+    // Every meter the audio thread fills: the whole block first, then each
+    // processor in the order it runs, then how late the thread was woken.
+    let mut meters = vec![Meter { name: "audio thread", latency_frames: 0, stats: engine.audio }];
+    meters.extend(engine.processors);
+    meters.push(Meter { name: "wake-up lateness", latency_frames: 0, stats: engine.wakeup });
+    let meters = Arc::new(meters);
+    tokio::spawn(report_audio(meters.clone(), clips.clone()));
     app = app.route(
         "/stats",
         get(move || {
+            let processors: Vec<_> = meters.iter().map(|m| serde_json::json!({ "name": m.name, "latency_frames": m.latency_frames, "stats": m.stats.snapshot() })).collect();
             let stats = serde_json::json!({
-                "audio_blocks": audio.snapshot(),
+                "processors": processors,
+                "latency_frames": meters.iter().map(|m| m.latency_frames).sum::<u32>(),
+                "sample_rate": SAMPLE_RATE,
                 "clips_sounding": clips.sounding(),
                 "midi_messages": midi_sent.load(Ordering::Relaxed),
             });
@@ -90,6 +107,42 @@ async fn main() -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(var("DAW_BIND", "127.0.0.1:8191")).await?;
     tracing::info!(address = %listener.local_addr()?, "engine listening");
     axum::serve(listener, app).await
+}
+
+/// The audio thread can't log or trace. Every ten seconds, say what each
+/// processor did since last time: one event per processor, whose fields are
+/// also metrics, split by the `processor` field.
+async fn report_audio(meters: Arc<Vec<Meter>>, clips: ClipPlayerController) {
+    let mut every = tokio::time::interval(Duration::from_secs(10));
+    every.tick().await; // the first tick is immediate: nothing to report yet
+    let mut before: Vec<_> = meters.iter().map(|m| m.stats.snapshot()).collect();
+    loop {
+        every.tick().await;
+        for (meter, before) in meters.iter().zip(&mut before) {
+            let now = meter.stats.snapshot();
+            // The audio thread as a whole is worth a line in the terminal.
+            // Its parts are metrics: there to chart, quiet otherwise.
+            macro_rules! report {
+                ($level:ident) => {
+                    tracing::$level!(
+                        processor = meter.name,
+                        monotonic_counter.processor_blocks = now.blocks - before.blocks,
+                        monotonic_counter.processor_blocks_over_budget = now.over_budget - before.over_budget,
+                        gauge.processor_load_percent = now.load_percent,
+                        gauge.processor_peak_load_percent = now.peak_load_percent,
+                        gauge.processor_block_p50_us = now.p50_micros,
+                        gauge.processor_block_p99_us = now.p99_micros,
+                        gauge.processor_block_max_us = now.max_micros,
+                        gauge.processor_latency_frames = meter.latency_frames,
+                        "processor report"
+                    )
+                };
+            }
+            if meter.name == "audio thread" { report!(info) } else { report!(debug) }
+            *before = now;
+        }
+        tracing::debug!(gauge.clips_sounding = clips.sounding(), "playback");
+    }
 }
 
 /// Every remote front end runs actions here, and here calls `execute`.
@@ -134,19 +187,35 @@ impl Hub {
 impl Hub {
     /// Take in one frame from a participant. Returns what to send back to
     /// whoever sent it. Browsers and gossip peers both come through here.
+    ///
+    /// Presence arrives thirty times a second per person, so this span is
+    /// at debug level: counted always, printed and exported only on request.
+    #[tracing::instrument(name = "frame", level = "debug", skip_all, fields(from, bytes = bytes.len()))]
     fn take_in(&self, from: u64, bytes: &[u8]) -> Vec<Frame> {
         match Frame::decode(bytes) {
-            // Transport actions go through the same `execute` as every other front end.
+            // Transport actions go through the same `execute` as every other
+            // front end. `execute` has its own span and records the error.
             Some(Frame::Action(action)) => match self.transport.execute(action) {
                 Ok(()) => Vec::new(),
-                Err(refused) => vec![Frame::Refused(refused.to_string())],
+                Err(refused) => {
+                    tracing::warn!(monotonic_counter.actions_refused = 1_u64, reason = %refused, "refused");
+                    vec![Frame::Refused(refused)]
+                }
             },
             // Document changes: keep a copy, have the audio thread play the
             // result, and pass them on.
             Some(frame @ Frame::Doc(_)) => {
                 let mut session = self.session.lock().expect("session");
                 session.receive([frame]);
-                self.clips.follow(&session.timeline());
+                let timeline = session.timeline();
+                self.clips.follow(&timeline);
+                tracing::info!(
+                    monotonic_counter.document_changes = 1_u64,
+                    histogram.document_change_bytes = bytes.len() as u64,
+                    gauge.timeline_clips = timeline.clips().len() as u64,
+                    from,
+                    "document changed"
+                );
                 let _ = self.relay.send((from, bytes.to_vec()));
                 Vec::new()
             }
@@ -157,8 +226,27 @@ impl Hub {
                 answer.push(self.transport_frame());
                 answer
             }
+            // A screen saying how it's performing: the engine reports it, so
+            // a browser tab needs no telemetry code of its own. Histograms,
+            // because several screens report and each one counts.
+            Some(Frame::Perf(perf)) => {
+                tracing::debug!(
+                    platform = %perf.platform,
+                    histogram.ui_fps = perf.fps(),
+                    histogram.ui_frame_ms = perf.frame_ms,
+                    histogram.ui_frame_p99_ms = perf.frame_p99_ms,
+                    histogram.ui_frame_max_ms = perf.frame_max_ms,
+                    monotonic_counter.ui_frames = u64::from(perf.frames),
+                    monotonic_counter.ui_long_frames = u64::from(perf.long_frames),
+                    monotonic_counter.ui_renders = u64::from(perf.renders),
+                    monotonic_counter.ui_messages_in = u64::from(perf.messages_in),
+                    "screen report"
+                );
+                Vec::new()
+            }
             // Presence is only passed on. The engine keeps none.
             Some(Frame::Presence(_)) => {
+                tracing::trace!(monotonic_counter.presence_frames = 1_u64, "presence");
                 let _ = self.relay.send((from, bytes.to_vec()));
                 Vec::new()
             }
@@ -176,6 +264,7 @@ const GOSSIP: u64 = u64::MAX;
 
 /// Join the hub to the gossip session: frames from browsers go out to the
 /// native apps, and theirs come in to the browsers.
+#[tracing::instrument(name = "gossip", skip_all)]
 async fn serve_gossip(link: Link, hub: Hub) {
     let Link { send, mut incoming, .. } = link;
     let say = |frame: Frame| {
@@ -217,8 +306,12 @@ async fn link(upgrade: WebSocketUpgrade, State(hub): State<Hub>) -> Response {
     upgrade.on_upgrade(move |socket| serve_link(socket, hub))
 }
 
+/// One browser tab, for as long as it's connected: one span.
+#[tracing::instrument(name = "connection", skip_all, fields(connection))]
 async fn serve_link(socket: WebSocket, hub: Hub) {
     let me = hub.connections.fetch_add(1, Ordering::Relaxed);
+    tracing::Span::current().record("connection", me);
+    tracing::info!(counter.connections_open = 1_i64, "connected");
     let (mut out, mut incoming) = socket.split();
     let (reply, mut replies) = mpsc::unbounded_channel::<Vec<u8>>();
 
@@ -241,7 +334,7 @@ async fn serve_link(socket: WebSocket, hub: Hub) {
                 break;
             }
         }
-    });
+    }.in_current_span());
 
     while let Some(Ok(message)) = incoming.next().await {
         let Message::Binary(bytes) = message else { continue };
@@ -250,4 +343,5 @@ async fn serve_link(socket: WebSocket, hub: Hub) {
         }
     }
     writer.abort();
+    tracing::info!(counter.connections_open = -1_i64, "disconnected");
 }

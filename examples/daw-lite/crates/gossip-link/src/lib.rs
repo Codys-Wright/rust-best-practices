@@ -77,6 +77,7 @@ pub struct Link {
 /// Join the session called `session`, through the peers in `invites`. With
 /// no invites this starts the session and returns at once; with invites it
 /// returns once the first of them has answered.
+#[tracing::instrument(name = "gossip_join", skip(invites), fields(invites = invites.len()), err)]
 pub async fn join(session: &str, invites: &[String], reach: Reach) -> Result<Link, JoinError> {
     let known = MemoryLookup::new();
     let mut through = Vec::new();

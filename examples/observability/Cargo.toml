@@ -1,0 +1,36 @@
+# The Observability pages' runnable example: one setup function, spans and
+# metrics from `tracing` macros, a meter for a real-time thread, and the
+# benchmarks behind the numbers on the Performance page.
+#
+#   cargo run                 spans on stderr; exported too if OTEL_EXPORTER_OTLP_ENDPOINT is set
+#   cargo test                events, metrics and trace ids, asserted in memory
+#   cargo bench               the numbers
+[package]
+name = "observability"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-opentelemetry = "0.34"
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics", "internal-logs"] }
+thiserror = "2"
+
+[dev-dependencies]
+divan = "0.1"
+opentelemetry_sdk = { version = "0.33", features = ["testing"] }
+transport = { path = "../daw-lite/crates/transport" }
+transport-engine = { path = "../daw-lite/crates/transport-engine" }
+
+[[bench]]
+name = "costs"
+harness = false
+
+[profile.bench]
+debug = true

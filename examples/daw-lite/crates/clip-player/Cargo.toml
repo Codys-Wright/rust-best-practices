@@ -12,4 +12,4 @@ kind = "impl"
 midi.workspace = true
 timeline.workspace = true
 transport.workspace = true
-triple_buffer = "9"
+triple_buffer.workspace = true
