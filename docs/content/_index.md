@@ -4,38 +4,43 @@ title = "Rust Style Guide"
 
 # Rust Style Guide
 
-How we write Rust at FastTrackStudios. Each page covers one topic: the pattern we use, why we use it, and the rule to follow. We compare against [Effect](https://effect.website/docs/v4/getting-started/), because its developer experience is the bar we hold ourselves to, so most pages show Effect's version of an idea next to ours.
-
-```ts
-const recovered = request.pipe(
-  Effect.catchTag("NetworkError", (error) =>
-    Effect.succeed(`cached after ${error.status}`),
-  ),
-)
-```
+How we write Rust at FastTrackStudios. Each page covers one topic: the pattern we use, why we use it, and the rules to follow.
 
 ```rust
-# #[derive(Debug)] pub struct NetworkError { pub status: u16 }
-# #[derive(Debug)] pub struct ValidationError { pub field: String }
-# #[derive(Debug)] pub enum RequestError { Network(NetworkError), Validation(ValidationError) }
-# fn request() -> Result<String, RequestError> { Err(RequestError::Network(NetworkError { status: 503 })) }
+/// A service is a trait…
+pub trait Songs: Send + Sync {
+    fn title(&self, id: u64) -> Result<String, SongError>;
+}
+
+/// …its errors are a type…
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum SongError {
+    #[error("no song with id {0}")]
+    NotFound(u64),
+}
+
+/// …and code that needs it says so in its parameters.
+pub fn heading(songs: &dyn Songs, id: u64) -> Result<String, SongError> {
+    Ok(songs.title(id)?.to_uppercase())
+}
+# struct OneSong;
+# impl Songs for OneSong {
+#     fn title(&self, id: u64) -> Result<String, SongError> {
+#         if id == 1 { Ok("Intro".into()) } else { Err(SongError::NotFound(id)) }
+#     }
+# }
 # fn main() {
-let recovered: Result<String, ValidationError> = match request() {
-    Ok(body) => Ok(body),
-    Err(RequestError::Network(error)) => Ok(format!("cached after {}", error.status)),
-    Err(RequestError::Validation(error)) => Err(error),
-};
-# assert_eq!(recovered.unwrap(), "cached after 503");
+# assert_eq!(heading(&OneSong, 1), Ok("INTRO".into()));
+# assert_eq!(heading(&OneSong, 2), Err(SongError::NotFound(2)));
 # }
 ```
 
 ## Topics
 
-The guide grows one topic at a time. The first sections follow the order of Effect's docs; the rest are our own.
-
 - [Getting Started](/getting-started/): the crate layout everything else assumes, and why builds depend on it.
-- [Error Management](/error-management/): what an error is, how to create, combine, recover from and show one.
-- [Requirements Management](/requirements-management/): services, what they need, and how they're built.
+- [Error Management](/error-management/): the two kinds of error, and how to create, combine, recover from and show one.
+- [Services](/services/): defining a service, what it needs, and how the app builds them all in one place.
+- [Observability](/observability/): logs, traces and metrics, so every claim about the code can be measured.
 - [Real-time](/real-time/): code with a deadline, and getting its state to a UI, OSC and MIDI without polling.
 - [Actions](/actions/): one list of everything the app can do, run the same way by the UI, the CLI and an agent.
 - [State](/state/): the kinds of state (Document, Presence, Room, Device and the rest), and how undo works.

@@ -7,7 +7,7 @@ Every capability is a **service**: a trait in a small *contract* crate. Its *imp
 
 That one rule is what lets you rewrite an engine, swap a database or replace a runtime and recompile only the crate you changed and the app. It's also what makes every service easy to fake in a test, and what keeps each crate small enough to read in one sitting.
 
-Effect gets the same thing from `Effect<A, E, R>` and layers provided at the end of the program. Rust gets it from the crate graph, and the compiler checks the wiring.
+Rust gets this from the crate graph, and the compiler checks the wiring.
 
 ## Why the layout matters: what an edit rebuilds
 
@@ -231,7 +231,7 @@ edit-engine = { workspace = true }
 2. **No facade crate re-exports an implementation behind a feature.** That's exactly how `daw/standalone` put the engine under 89 crates.
 3. **A contract crate stays small, light and stable.** It holds traits, types and errors. No tokio, no runtime, no I/O, no heavy generics, no proc macros beyond derives.
 4. **Grow by adding traits, not methods.** A new capability is a new trait, in a new or existing contract crate, not another method on a trait everything uses.
-5. **Services hold each other as `Arc<dyn Trait>`**, passed in through a `Deps` struct (see [Managing Services](/requirements-management/services/)). Generics are for hot paths inside one crate.
+5. **Services hold each other as `Arc<dyn Trait>`**, passed in through a `Deps` struct (see [Defining and Using a Service](/services/defining-services/)). Generics are for hot paths inside one crate.
 6. **Every service has a fake**, and tests use it.
 7. **While iterating, test the crate you're changing**: `cargo test -p edit-engine`. That compiles the crate and the contracts it uses, never the engine. Build the app once those pass.
 

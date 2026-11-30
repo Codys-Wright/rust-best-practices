@@ -1,59 +1,33 @@
 +++
-title = "Managing Layers"
+title = "Building Services"
 weight = 3
 +++
 
-[Managing Services](/requirements-management/services/) covered code that *uses* a service. This page is about *building* one when it needs other services itself: a database that needs a logger and configuration, a cache that needs a file system.
+[Defining and Using a Service](/services/defining-services/) covered code that *uses* a service. This page is about *building* one when it needs other services itself: a database that needs a logger and configuration, a cache that needs a file system.
 
-Effect builds services with **layers**: a `Layer<Out, Error, In>` is a recipe that needs `In` and produces the service `Out`, or fails with `Error`. Layers are merged and composed into one layer for the whole app, and provided at the edge.
+**A service is built by its constructor.** `Database::new(deps: DatabaseDeps) -> Result<Database, DatabaseError>` says everything: what it needs, what it makes, and how building it can fail. Putting an app together is the assembly crate calling constructors in order and passing results along. The compiler checks the wiring, and there's no container or framework to learn.
 
-**In Rust, a layer is a constructor.** `Database::new(deps: DatabaseDeps) -> Result<Database, DatabaseError>` is exactly `Layer<Database, DatabaseError, DatabaseDeps>`. Merging and composing layers is the assembly crate calling constructors in order and passing results along. The compiler checks the wiring, and there's nothing new to learn.
-
-| Effect | Rust |
+| The part | In our code |
 |---|---|
-| a **layer** | the implementation's constructor: `fn new(deps) -> Result<Self, Error>` |
-| `RequirementsIn` | the constructor's `Deps` struct (and config) |
-| `RequirementsOut` | the implementation it returns, held as `Arc<dyn Trait>` |
-| `Error` | the constructor's error type |
-| `ConfigLive` / `DatabaseTest` | `ConsoleLogger::new(…)` / `DatabaseFake::new()`, in separate crates |
-| `Layer.merge`, `Layer.provide`, `provideMerge` | plain code in the assembly crate |
+| what a service needs | the constructor's `Deps` struct (and config) |
+| what gets built | the implementation, held as `Arc<dyn Trait>` |
+| how building can fail | the constructor's error type |
+| the real one and the fake | `ConsoleLogger::new(…)` and `DatabaseFake::new()`, in separate crates |
+| wiring them together | plain code in the assembly crate |
 
-## Designing the Dependency Graph
+## The example
 
-Effect's example is a web app with three services:
+A web app with three parts:
 
 - `Config` provides configuration.
 - `Logger` needs `Config`.
 - `Database` needs `Config` and `Logger`.
 
-We'll build the same graph. One difference from the start: **in Rust, configuration is data, not a service.** It's a struct parsed once in `main` and passed to the constructors that need it, because nothing needs to swap how configuration is *read* at run time, only *what* it says.
+One decision from the start: **configuration is data, not a service.** It's a struct parsed once in `main` and passed to the constructors that need it, because nothing needs to swap how configuration is *read* at run time, only *what* it says.
 
-## Avoiding Requirement Leakage
+## Keep dependencies out of the trait
 
-A service's own dependencies must not appear in its interface. Effect's example of getting this wrong puts `Config` and `Logger` in the requirements of `Database.query`:
-
-```ts
-import { Effect, Context } from "effect"
-
-// Declaring a service key for the Config service
-class Config extends Context.Service<Config, {}>()("Config") {}
-
-// Declaring a service key for the Logger service
-class Logger extends Context.Service<Logger, {}>()("Logger") {}
-
-// Declaring a service key for the Database service
-class Database extends Context.Service<
-  Database,
-  {
-    // ❌ Avoid exposing Config and Logger as a requirement
-    readonly query: (
-      sql: string,
-    ) => Effect.Effect<unknown, never, Config | Logger>
-  }
->()("Database") {}
-```
-
-The Rust version of the mistake is a trait method that takes them as parameters. It compiles. It's still wrong, because every caller, and every test, now has to supply a config and a logger to run one query:
+A service's own dependencies must not appear in its interface. The mistake is a trait method that takes them as parameters. It compiles. It's still wrong, because every caller, and every test, now has to supply a config and a logger to run one query:
 
 ```rust
 # pub struct Config;
@@ -75,22 +49,14 @@ pub trait Database {
 # fn main() {}
 ```
 
-## Creating Layers
+## Constructors
 
-A layer's three type parameters map onto a constructor's signature:
-
-```ts
-        ┌─── The service to be created
-        │                ┌─── The possible error
-        │                │      ┌─── The required dependencies
-        ▼                ▼      ▼
-Layer<RequirementsOut, Error, RequirementsIn>
-```
+A constructor's signature has three parts:
 
 ```rust
 # pub struct Database; pub struct DatabaseDeps; #[derive(Debug)] pub struct DatabaseError;
 # impl Database {
-//                 required dependencies     service to create  possible error
+//                 what it needs             what it builds     how it can fail
 //                 ▼                                  ▼         ▼
 pub fn new(deps: DatabaseDeps) -> Result<Database, DatabaseError> {
 #     let _ = deps;
@@ -102,17 +68,7 @@ pub fn new(deps: DatabaseDeps) -> Result<Database, DatabaseError> {
 
 ### Config
 
-Effect makes `Config` a service with a `ConfigLive` layer. Ours is a struct with a parser that can fail, typed:
-
-```ts
-// Layer<Config, never, never>
-const ConfigLive = Layer.succeed(Config, {
-  getConfig: Effect.succeed({
-    logLevel: "INFO",
-    connection: "mysql://username:password@hostname:port/database_name",
-  }),
-})
-```
+Configuration is a struct with a parser that can fail, with a typed error:
 
 ```rust
 # use std::collections::HashMap;
@@ -151,24 +107,7 @@ In `main` that's `Config::from_vars(&std::env::vars().collect())`.
 
 ### Logger
 
-Effect's `LoggerLive` reads `Config` from its context. Ours takes what it needs from the config in its constructor:
-
-```ts
-// Layer<Logger, never, Config>
-const LoggerLive = Layer.effect(
-  Logger,
-  Effect.gen(function* () {
-    const config = yield* Config
-    return {
-      log: (message) =>
-        Effect.gen(function* () {
-          const { logLevel } = yield* config.getConfig
-          console.log(`[${logLevel}] ${message}`)
-        }),
-    }
-  }),
-)
-```
+The logger takes what it needs from the config in its constructor:
 
 ```rust
 # pub struct Config { pub log_level: String }
@@ -176,7 +115,7 @@ pub trait Logger: Send + Sync {
     fn log(&self, message: &str);
 }
 
-/// Needs a Config: `Layer<Logger, never, Config>`.
+/// Needs a `Config`, and building it can't fail.
 pub struct ConsoleLogger {
     level: String,
 }
@@ -205,25 +144,6 @@ logger.log("hello"); // [INFO] hello
 
 `Database` needs both. Its constructor takes a `Deps` struct with the logger, and the config:
 
-```ts
-// Layer<Database, never, Config | Logger>
-const DatabaseLive = Layer.effect(
-  Database,
-  Effect.gen(function* () {
-    const config = yield* Config
-    const logger = yield* Logger
-    return {
-      query: (sql: string) =>
-        Effect.gen(function* () {
-          yield* logger.log(`Executing query: ${sql}`)
-          const { connection } = yield* config.getConfig
-          return { result: `Results from ${connection}` }
-        }),
-    }
-  }),
-)
-```
-
 ```rust
 # use std::sync::{Arc, Mutex};
 # pub struct Config { pub connection: String }
@@ -234,7 +154,7 @@ pub trait Database: Send + Sync {
     fn query(&self, sql: &str) -> String;
 }
 
-/// `Layer<Database, never, Config | Logger>`
+/// What the database needs besides its config.
 pub struct DatabaseDeps {
     pub logger: Arc<dyn Logger>,
 }
@@ -265,20 +185,9 @@ assert_eq!(*logger.0.lock().unwrap(), ["Executing query: SELECT * FROM users"]);
 # }
 ```
 
-## Combining Layers
+## Wiring it together
 
-Effect combines layers two ways: **merging** (both, side by side) and **composing** (one's output feeds the other's input). In Rust both are ordinary code in the assembly crate: build the logger, pass it to the database, keep whichever services the app needs.
-
-```ts
-// Layer<Config | Logger, never, Config>
-const AppConfigLive = Layer.merge(ConfigLive, LoggerLive)
-
-// Layer<Config | Database, never, never>
-const MainLive = DatabaseLive.pipe(
-  Layer.provide(AppConfigLive),
-  Layer.provideMerge(ConfigLive),
-)
-```
+Putting services together is ordinary code in the assembly crate: build the logger, pass it to the database, keep whichever services the app needs.
 
 ```rust
 # use std::sync::Arc;
@@ -292,17 +201,17 @@ const MainLive = DatabaseLive.pipe(
 # pub struct SqlDatabase { deps: DatabaseDeps, connection: String }
 # impl SqlDatabase { pub fn new(deps: DatabaseDeps, c: &Config) -> Self { Self { deps, connection: c.connection.clone() } } }
 # impl Database for SqlDatabase { fn query(&self, sql: &str) -> String { self.deps.logger.log(&format!("Executing query: {sql}")); format!("Results from {}", self.connection) } }
-/// Config | Database: what the app keeps.
+/// What the app keeps.
 pub struct Services {
     pub config: Config,
     pub database: Arc<dyn Database>,
 }
 
-/// The assembly crate's `build`: MainLive.
+/// The assembly crate's `build`.
 pub fn build(config: Config) -> Services {
-    // Merge: config and logger side by side. Compose: the logger is built from the config.
+    // The logger is built from the config.
     let logger: Arc<dyn Logger> = Arc::new(ConsoleLogger::new(&config));
-    // Compose again: the database is built from the logger and the config.
+    // The database is built from the logger and the config.
     let database = Arc::new(SqlDatabase::new(DatabaseDeps { logger }, &config));
     Services { config, database }
 }
@@ -314,25 +223,11 @@ assert_eq!(services.database.query("SELECT 1"), "Results from mysql://hostname/d
 # }
 ```
 
-The type checker does what Effect's layer types do: leave out the logger and `DatabaseDeps` doesn't compile; pass a database where a logger is expected and it doesn't compile.
+The type checker checks the wiring: leave out the logger and `DatabaseDeps` doesn't compile; pass a database where a logger is expected and it doesn't compile.
 
-## Providing a Layer to an Effect
+## Running the program
 
-Effect provides `MainLive` to the program with `Effect.provide`. In Rust, `main` builds the services and passes the one the program needs:
-
-```ts
-//      ┌─── Effect<unknown, never, Database>
-//      ▼
-const program = Effect.gen(function* () {
-  const database = yield* Database
-  const result = yield* database.query("SELECT * FROM users")
-  return result
-})
-
-//      ┌─── Effect<unknown, never, never>
-//      ▼
-const runnable = Effect.provide(program, MainLive)
-```
+`main` builds the services and passes the program the one it needs:
 
 ```rust
 # use std::sync::Arc;
@@ -354,21 +249,9 @@ let result = program(services.database.as_ref());
 # }
 ```
 
-## Converting a Layer to an Effect
+## A service that is the app
 
-Some apps *are* a long-running service, like an HTTP server. Effect runs such a layer with `Layer.launch`, which keeps it alive until interrupted. In Rust that's a server type whose `run` method serves until a shutdown signal:
-
-```ts
-// Simulating an HTTP server
-const server = Layer.effect(
-  HTTPServer,
-  // Log a message to simulate a server starting
-  Console.log("Listening on http://localhost:3000"),
-)
-
-// Converts the layer to an effect and runs it
-Effect.runFork(Layer.launch(server))
-```
+Some apps *are* a long-running service, like an HTTP server. That's a server type whose `run` method serves until a shutdown signal:
 
 ```rust
 # use std::future::Future;
@@ -398,26 +281,9 @@ assert_eq!(server.await.unwrap(), "stopped serving on 3000");
 # }
 ```
 
-## Tapping
+## Logging whether it was built
 
-`Layer.tap` and `Layer.tapError` observe whether a layer was built. A constructor returns a `Result`, so that's `inspect` and `inspect_err`:
-
-```ts
-const server = Layer.effect(
-  HTTPServer,
-  Effect.gen(function* () {
-    const host = yield* Config.String("HOST")
-    console.log(`Listening on http://localhost:${host}`)
-  }),
-).pipe(
-  // Log a message if the layer acquisition succeeds
-  Layer.tap((ctx) => Console.log(`layer acquisition succeeded with:\n${ctx}`)),
-  // Log a message if the layer acquisition fails
-  Layer.tapError((err) =>
-    Console.log(`layer acquisition failed with:\n${err}`),
-  ),
-)
-```
+A constructor returns a `Result`, so `inspect` and `inspect_err` can log how building it went:
 
 ```rust
 # use std::collections::HashMap;
@@ -443,18 +309,9 @@ assert!(server.is_err());
 # }
 ```
 
-## Error Handling
+## When building fails
 
-### catch
-
-`Layer.catch` builds a fallback when a layer fails. In Rust the fallback is another implementation of the same trait, chosen with a `match`:
-
-```ts
-// Fallback to in-memory database if PostgreSQL connection fails
-const database = postgresDatabaseLayer.pipe(
-  Layer.catch(() => inMemoryDatabaseLayer),
-)
-```
+A fallback for a service that can't be built is another implementation of the same trait, chosen with a `match`:
 
 ```rust
 # use std::{collections::HashMap, sync::Arc};
@@ -499,30 +356,11 @@ assert_eq!(database(&HashMap::new()).name(), "in-memory");
 
 Fall back only where the fallback is really acceptable: a demo or a local tool. A production server that can't reach its database should fail to start, loudly.
 
-## Defining Services with Context.Service
+## A full example: a service that needs a service
 
-Effect's `Context.Service` puts a service's key, its constructor (`make`) and its layers in one class: `layer` with dependencies included, `layerWithoutDependencies` for tests. Ours is the trait plus an implementation whose `new` takes its `Deps`, and that already gives both: the assembly calls `new` with the real dependencies, and a test calls it with fakes.
+A trait, plus an implementation whose `new` takes its `Deps`, is all a service needs. The assembly crate calls `new` with the real dependencies, and a test calls it with fakes.
 
-### Defining a Service with Dependencies
-
-Effect's example is a `Cache` that reads entries through a `FileSystem` service:
-
-```ts
-// Define a Cache service
-class Cache extends Context.Service<Cache>()("app/Cache", {
-  // Define how to create the service
-  make: Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const lookup = (key: string) => fs.readFileString(`cache/${key}`)
-    return { lookup } as const
-  }),
-}) {
-  // Specify dependencies
-  static readonly layer = Layer.effect(this, this.make).pipe(
-    Layer.provide(NodeFileSystem.layer),
-  )
-}
-```
+Here a `Cache` reads its entries through a `FileSystem` service:
 
 ```rust
 # use std::{future::Future, io, pin::Pin, sync::Arc};
@@ -561,15 +399,9 @@ impl Cache for FsCache {
 # fn main() {}
 ```
 
-### Declaring the Service's Layers
+The assembly crate builds the real one with `FsCache::new(CacheDeps { fs: real_fs })`. Whoever needs a cache takes an `Arc<dyn Cache>` (see [Defining and Using a Service](/services/defining-services/)).
 
-There's nothing to declare. Effect's `Cache.layer` is the assembly crate calling `FsCache::new(CacheDeps { fs: real_fs })`. `Cache.layerWithoutDependencies` is `FsCache::new` itself, waiting for its `CacheDeps`.
-
-### Accessing the Service
-
-As with any service: whoever needs a cache takes an `Arc<dyn Cache>` (see [Managing Services](/requirements-management/services/)).
-
-### Injecting Test Dependencies
+### Testing it with a fake dependency
 
 To test `FsCache` without a real file system, construct it with a fake one:
 
@@ -601,7 +433,7 @@ assert_eq!(cache.lookup("other").await.unwrap_err().kind(), io::ErrorKind::NotFo
 # }
 ```
 
-### Mocking the Service Directly
+### Faking the service itself
 
 Or skip the cache's dependencies entirely and give the code under test a fake `Cache`:
 
@@ -632,4 +464,4 @@ Which to use: fake the *dependency* (`MemoryFs`) when the test is about `FsCache
 - **A service's dependencies are its constructor's `Deps`**, never its trait's method parameters.
 - **Configuration is a typed struct**, parsed once in `main` with typed errors, and passed to the constructors that need it.
 - **Constructors that can fail return a typed error.** The assembly decides what a failure means: stop, or fall back.
-- **All wiring happens in the assembly crate**, in plain code, in dependency order. There's no layer type to learn and no container.
+- **All wiring happens in the assembly crate**, in plain code, in dependency order. There's no container and nothing to register.

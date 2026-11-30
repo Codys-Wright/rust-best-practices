@@ -110,7 +110,7 @@ The processor knows nothing about who controls it, and the controller can't reac
 | A number that changes | gain, tempo, a meter | an atomic: one side writes, the other reads the latest | `std` |
 | Something to do, exactly once, in order | play, seek, load a sample | a lock-free queue, into the processor | `rtrb` |
 | Something that happened | the song ended, a loop wrapped | a lock-free queue, out of the processor | `rtrb` |
-| A larger snapshot | a spectrum, a waveform overview | a triple buffer: the reader always gets the latest whole value | `triple_buffer` |
+| A larger value, where only the latest matters | the schedule of clips to play, a spectrum | a triple buffer: the reader always gets the latest whole value | `triple_buffer` |
 | Memory to free | an old sample, a replaced graph | sent back out, and dropped on another thread | `basedrop` |
 
 Use the crates directly. There's nothing to wrap.
@@ -169,7 +169,7 @@ pub fn process(&mut self, frames: u32) -> Block {
 
 The rules for what each action does aren't in the processor at all. `apply`, `ended_at` and `position_at` are pure functions in the `transport` contract, shared with the UI and tested on their own (see [Actions](/actions/)). The processor only decides *when*: on a block boundary.
 
-How a state change gets from that queue to everyone who cares is the next page, [Getting State Everywhere](/real-time/state-everywhere/).
+How a state change gets from that queue to everyone who cares is the next page, [Getting State Everywhere](/real-time/state-everywhere/). A pair whose input is a value, not commands, is on [Playing the Shared Document](/real-time/following-the-document/).
 
 ## Processors compose without cost
 

@@ -25,8 +25,20 @@ tracing = "0.1"
 rosc = "0.11"
 loro = "1"
 
+# Observability pages.
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing-opentelemetry = "0.34"
+opentelemetry = "0.33"
+opentelemetry_sdk = { version = "0.33", features = ["testing"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics"] }
+
 # The real-time and actions pages are tested against daw-lite's own crates.
 transport = { path = "../../examples/daw-lite/crates/transport" }
 transport-engine = { path = "../../examples/daw-lite/crates/transport-engine" }
 midi-clock = { path = "../../examples/daw-lite/crates/midi-clock" }
+midi = { path = "../../examples/daw-lite/crates/midi" }
+timeline = { path = "../../examples/daw-lite/crates/timeline" }
+clip-player = { path = "../../examples/daw-lite/crates/clip-player" }
+rt-stats = { path = "../../examples/daw-lite/crates/rt-stats" }
+session = { path = "../../examples/daw-lite/apps/session" }
 osc-out = { path = "../../examples/daw-lite/crates/osc-out" }

@@ -202,26 +202,21 @@ A receiver that can't do that arithmetic gets positions at whatever rate it want
 MIDI clock is 24 ticks per beat, and hardware locks its tempo to their spacing, so their timing matters to the sample. That makes it a **processor**, running on the audio thread right after the transport:
 
 ```rust
-use midi_clock::{MidiClock, MidiEvent, MidiOut, START, TICK};
+use midi::MidiEvent;
+use midi_clock::{MidiClock, START, TICK};
 use transport::Block;
-
-struct Collect(Vec<MidiEvent>);
-impl MidiOut for Collect {
-    fn send(&mut self, event: MidiEvent) {
-        self.0.push(event);
-    }
-}
 
 # fn main() {
 // At 120 bpm and 48 kHz a beat is 24,000 frames, so a tick is every 1,000.
 // This block is 2,400 frames: a tenth of a beat.
 let block = Block { frames: 2_400, playing: true, start_beats: 0.0, end_beats: 0.1 };
 
-let mut out = Collect(Vec::new());
-MidiClock::default().process(&block, &mut out);
+// Any closure that takes a `MidiEvent` is a MIDI output.
+let mut sent = Vec::new();
+MidiClock::default().process(&block, &mut |event| sent.push(event));
 
-let at = |frame, status| MidiEvent { frame, status };
-assert_eq!(out.0, [at(0, START), at(0, TICK), at(1_000, TICK), at(2_000, TICK)]);
+let at = MidiEvent::realtime;
+assert_eq!(sent, [at(0, START), at(0, TICK), at(1_000, TICK), at(2_000, TICK)]);
 # }
 ```
 

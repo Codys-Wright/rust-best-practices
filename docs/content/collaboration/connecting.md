@@ -5,7 +5,7 @@ weight = 2
 
 [Local-first Documents](/collaboration/documents/) says what devices exchange. This page is about how they reach each other: a desktop app, a phone and a browser tab, in one room or on different continents, always on the fastest path that exists.
 
-> **Status.** This page is a design. The two code examples are tested. The browser facts come from recent project discussions and blog posts (listed at the end), not from our own measurements, and none of it is built in daw-lite yet. Measure before relying on a number here.
+> **Status.** This page is a design. The two code examples are tested. The browser facts come from recent project discussions and blog posts (listed at the end), not from our own measurements, and only two of the paths below are built in daw-lite: native apps over iroh (through `iroh-gossip`), and a browser's WebSocket to the engine that serves its page. See [One Session, Every Device](/collaboration/one-session-every-device/). Measure before relying on a number here.
 
 ## What "as fast as possible" means
 

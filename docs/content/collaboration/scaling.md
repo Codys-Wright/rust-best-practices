@@ -5,7 +5,7 @@ weight = 3
 
 Two people can simply connect to each other. A hundred can't: that's 4,950 connections, and every edit sent 99 times by its author. This page is what changes between a handful of people and a hundred, and what stays the same.
 
-> **Status.** The sync logic here is built and tested in daw-lite as an in-process simulation: 100 copies of a document passing changes to each other, with messages lost on purpose. It isn't connected to a real network yet, so the numbers below count messages; they say nothing about speed.
+> **Status.** The numbers on this page come from an in-process simulation in daw-lite: 100 copies of a document passing changes to each other, with messages lost on purpose. They count messages and say nothing about speed. daw-lite does run over real `iroh-gossip` now ([One Session, Every Device](/collaboration/one-session-every-device/)), with a handful of devices; a hundred real ones hasn't been tried.
 
 ## What stays the same
 
@@ -95,7 +95,7 @@ So an app collects what arrived since the last frame and imports it once (`impor
 
 Document changes are rare: a person makes a few a minute. [Presence](/state/kinds/) is not. A hundred cursors at 60 updates a second is 6,000 messages a second arriving at every device. So presence is rationed:
 
-| Rule | Effect |
+| Rule | What it does |
 |---|---|
 | Send at most 10 to 15 times a second, and only when something changed | 100 people become about 1,000 small messages a second at worst, usually far fewer |
 | Smooth what you receive | A cursor updated 10 times a second still moves smoothly on screen |
@@ -110,7 +110,7 @@ A newcomer gets a compact snapshot of the document from whichever neighbour answ
 
 ## Browsers
 
-A browser tab can't be a full gossip member today, because it can't accept connections. It joins as a *leaf*: it connects to one device that is a member (over the paths on [Connecting Peers](/collaboration/connecting/)), which passes changes both ways. `polymorph-iroh` may make browsers closer to full members; we haven't evaluated it.
+A browser tab can't be a full gossip member today, because it can't accept connections. It joins as a *leaf*: it connects to one device that is a member, which passes changes both ways. In daw-lite that device is the engine: it holds a WebSocket for every tab and is a gossip member itself. `polymorph-iroh` may make browsers closer to full members; we haven't evaluated it.
 
 ## Not yet answered
 
