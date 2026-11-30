@@ -4,7 +4,7 @@
 #   // in xtask's main:  ["layout", rest @ ..] => layout::main(workspace_root, rest),
 [package]
 name = "layout"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 publish = false
 description = "Checks a workspace against the style guide's crate layout: kinds, allowed edges, folders, re-exports, and how much each edit recompiles"

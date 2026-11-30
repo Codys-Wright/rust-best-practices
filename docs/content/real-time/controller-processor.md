@@ -111,7 +111,7 @@ The processor knows nothing about who controls it, and the controller can't reac
 | Something to do, exactly once, in order | play, seek, load a sample | a lock-free queue, into the processor | `rtrb` |
 | Something that happened | the song ended, a loop wrapped | a lock-free queue, out of the processor | `rtrb` |
 | A larger value, where only the latest matters | the schedule of clips to play, a spectrum | a triple buffer: the reader always gets the latest whole value | `triple_buffer` |
-| Memory to free | an old sample, a replaced graph | sent back out, and dropped on another thread | `basedrop` |
+| Memory to free | an old sample, a replaced graph | sent back out, and dropped on another thread; the control side reserves a place first, so the way back never fills | `architect::rt::give_back` (`rtrb` inside) |
 
 Picking the wrong row is the usual mistake, and the bugs it causes are quiet. daw-lite's transport first sent its state out through a queue. A queue can fill, so a state change could be lost, and nothing failed until someone looked at a stale screen.
 

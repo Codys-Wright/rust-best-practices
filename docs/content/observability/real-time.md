@@ -147,6 +147,8 @@ thread.time(budget_nanos, || audio.process(frames, budget_nanos));
 
 `thread` and `late` are two recorders from `rt::block_meter`: one for the whole block (`time` reads the clock before and after the closure), one for how late the thread was woken.
 
+A meter's name is its kind (`Processor::NAME`). A host that runs many of one kind, a graph with a gain on every track, says which is which with `meter.set_label("vocal gain")`; every clone of that meter reads it back with `label()`, and the real-time side never touches it.
+
 The budget is the block's own length: 256 frames at 48 kHz is 5,333,333 ns.
 
 Reading the clock is allowed on a real-time thread. On Linux it's answered without entering the kernel, and it never waits. What measuring costs, from `cargo bench` in `examples/observability` (details on [Performance](/observability/performance/)):

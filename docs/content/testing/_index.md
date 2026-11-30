@@ -93,7 +93,7 @@ fn advance(&mut self, micros: Micros) {
 }
 ```
 
-The real-time pair runs blocks by hand, then waits on the channel subscribers use until it carries the state the processor set:
+The real-time pair runs blocks by hand, then waits until subscribers have the state the processor set:
 
 ```rust,ignore
 // examples/daw-lite/crates/transport-engine/tests/conformance.rs
@@ -107,19 +107,14 @@ fn advance(&mut self, micros: Micros) {
         }
     }
     // The state pump's part: wait until subscribers have what the processor set.
-    let (set, mut published) = (self.processor.state(), self.controller.subscribe());
-    self.runtime.block_on(async {
-        while *published.borrow_and_update() != set {
-            let changed = tokio::time::timeout(Duration::from_secs(2), published.changed()).await;
-            changed.expect("the state pump publishes within two seconds").expect("the state pump is running");
-        }
-    });
+    let published = self.controller.wait_for_state(self.processor.state(), Duration::from_secs(2));
+    assert!(published, "the state pump publishes within two seconds");
 }
 ```
 
 Nothing sleeps. The blocks run as fast as the processor can go, and the wait ends the moment the state is published. The timeout is there so a broken pump fails instead of hanging. Against the fake or the engine, the five promises run in about a millisecond (the whole test binary, measured over 200 runs).
 
-For this, the processor tells a test what it last set (`TransportProcessor::state()`), so the rig knows what to wait for.
+`#[architect::processor]` generates both halves of that for every `#[state]` field: on the processor, `state()` says what it last set; on the controller, `wait_for_state(value, within)` blocks until subscribers have it, with no async runtime, and returns `false` at the limit.
 
 ### What daw-lite runs
 
@@ -149,7 +144,7 @@ A fake made by `#[architect::service(fake)]` answers what each test tells it to,
 
 ### Checked by a machine
 
-`cargo xtask conformance`, part of `just check`, fails when:
+`cargo xtask layout` (rule 7, part of `just check`) fails when:
 
 - a crate implements a contract's trait and doesn't run the contract's suite (a dev-dependency on `<contract>-conformance`, and a `suite!` call in a test);
 - a contract's trait is implemented somewhere, and the contract has no suite;
@@ -159,7 +154,7 @@ A fake made by `#[architect::service(fake)]` answers what each test tells it to,
 A fake that forgets:
 
 ```text
-conformance: timeline-fake implements timeline::SharedTimeline but doesn't run its promises: call `timeline_conformance::suite!(<a way to make one>)` in a test file, such as tests/conformance.rs
+layout: timeline-fake implements timeline::SharedTimeline but doesn't run its promises: call `timeline_conformance::suite!(<a way to make one>)` in a test file, such as tests/conformance.rs
 ```
 
 A trait with nothing a shared suite could check says so where it's declared, and why:
@@ -207,17 +202,15 @@ A suite people don't run protects nothing.
 
 ```sh
 just test     # every test
-just check    # clippy for every target, cargo xtask layout, cargo xtask conformance
+just check    # clippy for every target, cargo xtask layout
 ```
 
-`cargo xtask layout` is part of testing: it fails on a dependency the layout doesn't allow, and on a crate that recompiles more than it did (see [Crate Layout](/getting-started/crate-layout/#enforcing-the-layout)).
-
-`cargo xtask conformance` is too: it fails when an implementation of a contract doesn't run the contract's suite (see [Conformance](#conformance-one-set-of-tests-every-implementation)).
+`cargo xtask layout` is part of testing: it fails on a dependency the layout doesn't allow, on a crate that recompiles more than it did (see [Crate Layout](/getting-started/crate-layout/#enforcing-the-layout)), and when an implementation of a contract doesn't run the contract's suite (see [Conformance](#conformance-one-set-of-tests-every-implementation)).
 
 ## Rules
 
 - **Each kind of crate has the tests its kind can break**, and no others.
-- **Every implementation of a contract runs the contract's suite**, a fake written by hand included. `cargo xtask conformance` checks it.
+- **Every implementation of a contract runs the contract's suite**, a fake written by hand included. `cargo xtask layout` checks it.
 - **A port brings its tests first**, and isn't done until they pass.
 - **Shared state has a convergence test with loss.**
 - **A new check is seen to fail before it's trusted.**

@@ -10,14 +10,13 @@ default:
 test:
     cargo test
 
-# Lints, for native and for the browser, the crate layout rules, and that
-# every implementation of a contract runs the contract's promises
+# Lints, for native and for the browser, and the crate layout rules (every
+# implementation of a contract runs the contract's promises among them)
 check:
     cargo clippy --all-targets
     cargo clippy -p web -p ui --target wasm32-unknown-unknown
     cargo clippy -p desktop
     cargo xtask layout
-    cargo xtask conformance
 
 # Add a crate: `just new contract mixer`, `just new impl mixer-engine`
 new kind name:

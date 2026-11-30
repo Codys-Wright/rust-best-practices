@@ -1,12 +1,12 @@
-//! `cargo xtask conformance`: every implementation of a contract runs the
-//! contract's promises.
+//! Rule 7: every implementation of a contract runs the contract's promises.
 //!
 //! 1. A crate that implements a contract's trait (`impl [contract::]Trait
 //!    for …` in its `src/`) takes `<contract>-conformance` as a
 //!    dev-dependency and calls `<contract>_conformance::suite!` in a test.
 //! 2. A contract whose trait is implemented somewhere has a
 //!    `<contract>-conformance` crate.
-//! 3. A conformance crate is a library that only tests use, and its
+//! 3. A crate named `…-conformance` is of kind `conformance` (so only tests
+//!    can depend on it, and it isn't counted in the budget), and its
 //!    `suite!` runs every promise (`pub fn`) it defines.
 //!
 //! A trait with nothing a shared suite could check says so where it's
@@ -17,14 +17,13 @@
 //! itself and has no behaviour of its own, so it isn't asked to run a
 //! suite. A fake written by hand is a crate like any other implementation.
 //!
-//! Traits and impls are found in source by name, the way `cargo xtask
-//! layout` finds re-exports: cheap, and enough for a workspace that
-//! follows the guide. The rule is a pure function ([`check`]), tested
+//! Traits and impls are found in source by name, the way re-exports are:
+//! cheap, and enough for a workspace that follows the guide. The rule is a pure function ([`check`]), tested
 //! without a workspace.
 
-use std::{collections::BTreeSet, fs, path::Path, process::ExitCode};
+use std::{collections::BTreeSet, fs, path::Path};
 
-use layout::Kind;
+use crate::{Crate, Kind};
 
 /// What the rule says on the line above a trait that needs no suite.
 const NONE: &str = "conformance:none";
@@ -149,13 +148,10 @@ pub fn check(members: &[Member]) -> Vec<String> {
         }
     }
 
-    // 3: a suite is a library that only tests use, and runs all it defines.
+    // 3: a suite is of its own kind (the edges then keep it to tests), and runs all it defines.
     for suite in members.iter().filter(|m| m.name.ends_with(SUFFIX)) {
-        if suite.kind != Some(Kind::Library) {
-            errors.push(format!("{}: a conformance suite is a library (`kind = \"library\"`)", suite.name));
-        }
-        for user in members.iter().filter(|m| m.depends_on(&suite.name, false)) {
-            errors.push(format!("{} -> {}: only tests use a conformance suite. Make it a [dev-dependencies] entry", user.name, suite.name));
+        if suite.kind != Some(Kind::Conformance) {
+            errors.push(format!("{}: a conformance suite is `kind = \"conformance\"`", suite.name));
         }
         let Some((_, lib)) = suite.files.iter().find(|(path, _)| path == "src/lib.rs") else { continue };
         let Some((promises, runner)) = lib.split_once("macro_rules! suite") else {
@@ -187,37 +183,17 @@ fn rust_files(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
     }
 }
 
-pub fn load(root: &Path) -> Result<Vec<Member>, String> {
-    let (crates, _) = layout::load(root)?;
-    Ok(crates
-        .into_iter()
+/// The rule's view of the workspace: each crate, with its source files.
+pub fn members(root: &Path, crates: &[Crate]) -> Vec<Member> {
+    crates
+        .iter()
         .map(|c| {
             let dir = root.join(&c.dir);
             let mut files = Vec::new();
             rust_files(&dir, &dir, &mut files);
-            Member { name: c.name, kind: c.kind, deps: c.workspace_deps, files }
+            Member { name: c.name.clone(), kind: c.kind, deps: c.workspace_deps.clone(), files }
         })
-        .collect())
-}
-
-pub fn main(root: &Path) -> ExitCode {
-    let members = match load(root) {
-        Ok(members) => members,
-        Err(why) => {
-            eprintln!("conformance: {why}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let errors = check(&members);
-    if errors.is_empty() {
-        let suites = members.iter().filter(|m| m.name.ends_with(SUFFIX)).count();
-        println!("conformance: ok ({suites} suites, and every implementation runs its contract's)");
-        return ExitCode::SUCCESS;
-    }
-    for error in &errors {
-        eprintln!("conformance: {error}");
-    }
-    ExitCode::FAILURE
+        .collect()
 }
 
 #[cfg(test)]
@@ -240,7 +216,7 @@ mod tests {
     fn base() -> Vec<Member> {
         vec![
             member("timeline", Kind::Contract, &[], &[("src/lib.rs", "pub trait SharedTimeline {\n    fn view(&self);\n}")]),
-            member("timeline-conformance", Kind::Library, &[("timeline", false)], &[("src/lib.rs", SUITE)]),
+            member("timeline-conformance", Kind::Conformance, &[("timeline", false)], &[("src/lib.rs", SUITE)]),
             member(
                 "timeline-fake",
                 Kind::Fake,
@@ -301,11 +277,5 @@ mod tests {
     fn a_promise_left_out_of_the_suite_is_caught() {
         let errors = with(|m| m[1].files[0].1 = format!("pub fn forgotten<T>(new: impl Fn() -> T) {{}}\n{SUITE}"));
         assert!(errors.len() == 1 && errors[0].contains("`forgotten` is missing from `suite!`"), "{errors:?}");
-    }
-
-    #[test]
-    fn a_suite_is_for_tests_only() {
-        let errors = with(|m| m[2].deps.push(("timeline-conformance".into(), false)));
-        assert!(errors.len() == 1 && errors[0].contains("only tests use a conformance suite"), "{errors:?}");
     }
 }

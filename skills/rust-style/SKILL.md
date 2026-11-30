@@ -24,11 +24,12 @@ Every crate is exactly one kind, declared in its manifest (`[package.metadata.st
 | contract | values, actions, the rule for each action, errors, service traits. `no_std`, bare name (`transport`) | contracts |
 | library | pure code | contracts, libraries |
 | implementation | does a contract's job (`transport-engine`, `timeline-doc`) | contracts, libraries |
+| conformance | a contract's promises, as tests every implementation runs (`transport-conformance`); only tests depend on it | contracts, libraries |
 | ui (a screen) | UI for one idea | contracts, libraries, ui |
 | assembly | names implementations and wires them. No logic | all of the above |
 | app | a binary | assemblies, ui, libraries, contracts |
 
-- Does `cargo xtask layout` pass? It checks the table above, that contracts are `no_std`, that no crate `pub use`s another workspace crate, that nothing outside an app holds a process-wide instance, the folders, and the budget. A workspace without it: add it (`layout = { path or git to tools/layout }`, one line in xtask's `main`).
+- Does `cargo xtask layout` pass? It checks the table above, that contracts are `no_std`, that no crate `pub use`s another workspace crate, that nothing outside an app holds a process-wide instance, the folders, the budget, that every implementation runs its contract's conformance suite, and `impl-recompile-limit` when the workspace sets one. An xtask with a rule of its own calls `layout::check_all` and adds to its list, not a second load. A workspace without it: add it (`layout = { path or git to tools/layout }`, one line in xtask's `main`).
 - Did a count in `layout-budget.txt` go up? Then the commit says why, and `cargo xtask layout --record` was run on purpose.
 - Is every **implementation used by assemblies only**? Measure: `touch` its `lib.rs`, rebuild the apps, count `Compiling` lines. Yes is itself, an assembly and the apps.
 - Is it in `features/<area>/<feature>/`, named for what a person would call it, with what an area shares in `shared/`?
@@ -122,8 +123,8 @@ Read: `observability/performance.md`.
 ## Tests
 
 - Does each crate have the tests its kind owes (the table in `testing/_index.md`): rules with plain values, consumers against fakes, gestures as pure functions, processors by hand with the allocator counting?
-- Does every implementation of a contract, a fake written by hand included, run the contract's **conformance** suite: `<contract>-conformance` as a dev-dependency, and one `<contract>_conformance::suite!(…)` line in a test? Does `cargo xtask conformance` pass? (A generated fake runs none: it has no behaviour of its own.)
-- New contract trait with an implementation: does it have a suite, a library beside the contract with one `pub fn` per promise taking a way to make one (a `Rig` when the work happens on another thread, which lets time pass without sleeping), and a `suite!` that runs them all? Or is the trait marked `// conformance:none.` with the reason?
+- Does every implementation of a contract, a fake written by hand included, run the contract's **conformance** suite: `<contract>-conformance` as a dev-dependency, and one `<contract>_conformance::suite!(…)` line in a test? Does `cargo xtask layout` pass (rule 7)? (A generated fake runs none: it has no behaviour of its own.)
+- New contract trait with an implementation: does it have a suite, a `kind = "conformance"` crate beside the contract with one `pub fn` per promise taking a way to make one (a `Rig` when the work happens on another thread, which lets time pass without sleeping), and a `suite!` that runs them all? Or is the trait marked `// conformance:none.` with the reason?
 - For a port: were the old tests ported first, and does the crate have at least the tests it had?
 - Was each new check seen to **fail** once, for the right reason?
 - Does anything shared by several devices have a convergence test with lost messages?
