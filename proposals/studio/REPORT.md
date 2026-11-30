@@ -13,7 +13,8 @@ Kept current by the orchestrator. Last updated: 2026-12-01, 04:00 UTC: the proje
 **Decided by you on 2026-12-01 about what the contracts are:**
 - **Comping does not depend on items.** `comping` depends on `time` only: lanes, comps, areas, the actions, and "which lane is chosen where". The project holds one per owner (a track, or an item: an item's takes are the same system). Each kind of content says how it is cut by the chosen segments, so MIDI, automation and lighting can be comped later.
 - **MIDI is an item kind. Chord charts, the guide and the click are not item kinds: they are MIDI**, with chart-specific information stored in the session as data. The chart is reflected from the music (write a part, get the chart). The key track belongs to the charting side.
-- **No video item for now.**
+- **Video is an item kind** (reversed by you the same day): record straight into the session, light edits (trim, split, fades, crop, fit), and hand off to an editor by an edit list. Not a video editor. Running on `rw/video-item`, with a `video-device` contract.
+- **Lighting is an item kind**, in the manner of myDMX 5's timeline: a show is visibly composed on the timeline. Read as: a lighting item is a container with its own lanes (per fixture group) holding clips that reference cues, looks and effects, with fades, speed and blend. The lighting worker builds it from the Daslight model already in the tree.
 - **Item timebase as REAPER has it:** any item can keep its own ruler and tempo (project, track and item timebase; a MIDI item's own tempo).
 - **Wanted:** groups and VCAs, render, mix snapshots, track templates, the engine contracts, the lighting contracts.
 
