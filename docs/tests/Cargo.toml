@@ -1,0 +1,22 @@
+# Tests every Rust example on the docs site: each page in docs/content is a
+# doc module (build.rs), so `cargo test --doc` compiles and runs its
+# ```rust blocks, hidden `# ` lines included, with these dependencies.
+[package]
+name = "docs-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+thiserror = "2"
+eyre = "0.6"
+tokio = { version = "1", features = ["full", "test-util"] }
+futures = "0.3"
+backon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
