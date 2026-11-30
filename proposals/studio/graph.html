@@ -75,6 +75,9 @@
   .sg th { font-weight: 600; font-size: 12px; color: var(--muted-foreground); }
   .sg td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .sg .scroll { overflow-x: auto; }
+  .sg details.fold > summary { cursor: pointer; font-size: 13px; padding: 6px 0; color: var(--foreground); }
+  .sg details.fold > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .sg #folders td.nodes { display: flex; }
 </style>
 </head>
 <body>
@@ -96,8 +99,11 @@
   <div class="scroll"><table id="kinds"></table></div>
 
   <h2>Folders: one per feature</h2>
-  <p>A feature's contract, engine and screen sit together. The kind of each crate is checked, not implied by where it is. Click a name to pick it above.</p>
-  <div class="scroll"><table id="folders"></table></div>
+  <p>A feature's contract, engine and screen sit together. The kind of each crate is checked, not implied by where it is.</p>
+  <details class="fold">
+    <summary>Show all <span id="folder-count"></span> folders</summary>
+    <div class="scroll"><table id="folders"></table></div>
+  </details>
 
   <h2>The one rule: what each kind may depend on</h2>
   <div class="scroll"><table id="rules"></table></div>
@@ -279,6 +285,7 @@ for (const [folder, names] of Object.entries(folders)) {
   row.append(el("td", {}, folder + "/"), cell);
   folderTable.append(row);
 }
+document.getElementById("folder-count").textContent = String(Object.keys(folders).length);
 const rules = document.getElementById("rules");
 rules.append(el("tr"));
 for (const h of ["A crate of this kind", "may depend on"]) rules.rows[0].append(el("th", {}, h));
