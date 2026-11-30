@@ -1,10 +1,10 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-11-30, 13:25 UTC (05:25 on thebattleship): the first port (music) is verified and merged.
+Kept current by the orchestrator. Last updated: 2026-11-30, 13:55 UTC (05:55 on thebattleship): step 1 is verified and merged; the engine plays a click.
 
 ## Where things stand
 
-The skeleton's first pieces are verified and merged: the workspace with its layout check (step 0), the processor graph proven small (the spike), conformance tests as a pattern, and four of five parity inventories. **No Studio feature is at parity yet**: step 1 (the engine plays a click) and the first port (music) are in progress and unverified. The swap has not happened and its gate is not close.
+`rewrite` (`d9014e4`) holds a working engine: 46 crates, the full local gate green (4,204 tests passed, 0 failed, 94 ignored), and it plays a click on the beat from its command line. Music and the dsp algorithms are moved with their tests. **0 of 94 parity rows are done**: nothing can open a project yet, there are no screens, and no reference render has been compared. The swap has not happened and its gate is far off.
 
 ## Where everything is
 
@@ -23,16 +23,19 @@ The skeleton's first pieces are verified and merged: the workspace with its layo
 | One way to count lines | **done** | `proposals/studio/count.py`. On old Studio at `6985ad98f`: 1,361,314 non-test code lines, 218,700 test lines, 6,725 tests, 2,069,989 physical lines |
 | 0. Workspace, layout check, generator, telemetry | **done, verified, merged into `rewrite` (`4a4a2c4`)** | I ran `just ci` in the worker's tree (fmt, clippy `-D warnings` all targets, 24 tests, `cargo xtask layout`): exit 0. The worker pasted both deliberate layout failures (a bad edge; an implementation over the three-crate bound). CI file is present but not relied on: the self-hosted pool refuses pushes to non-main branches while the repo is public |
 | Spike: the typed-port processor graph | **done, verified, merged into `rewrite` (`9c9d985`, under `spikes/processor-graph/`)** | I re-ran: 87 tests passed, clippy `-D warnings` clean, `cargo xtask layout` passes (16 crates). Verdict in its `DESIGN.md`: the plan's design holds with corrections (below) |
-| 1. Foundation contracts, transport, graph with a device, engine binary, actions over HTTP/MCP/CLI | in progress (1 worker, thebattleship, high effort) | not verified |
+| 1. Foundation contracts, graph engine, transport, metronome, devices, the engine over HTTP, MCP and a command line | **done, verified, merged into `rewrite` (`d9014e4`)** | I ran `just ci` on the worker's branch (151 tests) and again on the merged tree (4,204 passed, 0 failed, 94 ignored; layout: 46 crates). By hand, offline device on a free port: `engine play`, `seek 2`, `render --seconds 2`: status moved to 4.000 s, beat 8; the rendered file has clicks at frames 0, 24000, 48000, 72000 (120 bpm at 48 kHz, exact); `engine stats` lists graph, transport, metronome and outlet, none over budget |
+| 2. Tracks, items, the audio item and its player, media, the project document (and moving the pin to `lean-0.1.1`) | in progress (1 worker, thebattleship, high effort) | not verified |
+| Port: the project file readers (`rpp`, Ableton, Pro Tools, Logic, AAF, DAWproject) into `features/project/import/` | in progress (1 worker, thebattleship) | not verified |
+| The old engine's reference renders of the six fixture sessions, and its action and MCP lists (gate items G1, G2) | in progress (1 worker, thebattleship): builds the old tree in a separate checkout | not verified |
 | Architect `lean-0.1.1` and the guide's copy | **done, verified, tagged** (`lean` at `694f52c`, tag `lean-0.1.1`; architect `main` unchanged). The guide's copy is synced and merged into `studio-rewrite` | I re-ran: lean workspace 86 tests passed, clippy `-D warnings` clean; daw-lite on the synced copy 80 passed, 0 failed, `cargo xtask layout`: "26 crates, every rule holds". Studio's `rewrite` still pins `lean-0.1.0`; the pin moves after step 1 merges |
 | Conformance tests in daw-lite | **done, verified, merged into `studio-rewrite`** | I re-ran in the dev shell: daw-lite 87 tests passed, 0 failed; clippy all targets clean; `cargo xtask layout` passes (26 crates); the docs excerpt test passes (160) |
 | Parity inventory | **all 5 slices in and merged** (`parity/project.md`, `dsp.md`, `instruments.md`, `music-lighting.md`, `screens.md`) | each slice's line total re-counted by me with `count.py` and equal; the five sum to 1,361,313 of old Studio's 1,361,314 |
 | `PARITY.md`: the list the swap is gated on | **written and merged**: 94 gated rows, 31 not carried, 7 gate items, 12 that need you. **0 of 94 done**; 7 in progress (music) | its line arithmetic adds to 1,361,313 of 1,361,314; `python3 build.py` still passes on the corrected plan |
 | Port: music into `features/music/` and `apps/kf`, `apps/keyflow-lsp` | **moved, verified, merged into `rewrite` (`3680305`)**. Not a parity row closed: see below | I ran `just ci` at the branch head: exit 0; 2,664 tests passed, 0 failed, 75 ignored (every one ignored in the old code too); layout passes after the merge |
-| Port: dsp algorithms (`dsp-core` and the effect families) into `features/dsp/`, as libraries, with the deleted tests restored | in progress (1 worker, thebattleship) | not verified |
+| Port: dsp algorithms into `features/dsp/` (`dsp-core`, `effect-stack`, 14 families), as libraries | **moved, verified, merged into `rewrite` (`f07b4c9`)** | I ran `just ci` on the branch: exit 0. Tests in these crates went from 212 in the tree today to 1,404, by restoring what `b79cf3475` deleted. The golden tests pass on Linux within the harness's tolerance; the worker reports they are not all bit-exact on x86_64 (they are on the Mac that recorded them) |
 | Port: lighting libraries into `features/lighting/` | in progress (1 worker, airlock) | not verified |
 | Reference baseline: the deleted dsp golden tests restored and run against the old code | **done on airlock (macOS); reported, not re-run by me** | Worker's run: all 50 restored golden tests pass at `6985ad98f`, bit for bit; all 206 golden files are read; 240 dsp tests pass. Branch `ref/dsp-goldens` on Studio (old code plus the restored tests), write-up `parity/dsp-reference-baseline.md`. The dsp port on thebattleship runs the same goldens on Linux, which is the independent check |
-| 2 to 10 | not started (music, part of step 8, is being moved early because it needs nothing from the skeleton) | |
+| 3 to 10 | not started, except the moves listed above | |
 
 ## Parity
 
@@ -41,6 +44,8 @@ The list is `proposals/studio/PARITY.md`: 94 gated feature rows. **0 are done.**
 | Feature | Old lines | New lines | Tests | State |
 |---|---|---|---|---|
 | music: chord charts, keyflow language, engraver, lyrics, lyric alignment, finale import, `kf`, `keyflow-lsp` | about 110,600 moved | 94,753 | 2,667 written, 2,664 passing, 75 ignored as before | **moved and green; parity not yet shown** |
+| dsp: `dsp-core`, `effect-stack`, reverb, eq, dynamics, delay, saturation, modulation, pitch, mic modelling, vocal leveling, drum trigger, alignment, analysis, multiband, transient | 68,608 | 63,942 (unadjusted for formatting) | 1,404 | **algorithms moved and green; processors, parameters, plug-ins and faces not started** |
+| transport, metronome, graph engine, devices, the engine app | (new) | 2,856 | 133 | **built and verified as step 1; the old transport's own tests are not ported yet** |
 
 About the music row, so it isn't read as more than it is:
 - **The line drop is mostly formatting.** The rewrite formats at width 140 and old Studio at 100; the worker diffed the engraver and found the same files about 5,000 lines shorter from that alone. The code was moved, not simplified. Old and new must be formatted the same way before any "fewer lines" number means anything; until `count.py` does that, treat the new-lines column as unadjusted.
@@ -125,6 +130,8 @@ So for 1.10 million of the 1.36 million lines, the estimate is roughly 620,000 t
    0  tool      xtask
 ```
 
+(That was step 0. `rewrite` now has 46 crates; the current table is `cargo xtask layout --rebuilds` there, and the widest are `time` and `processor` at 17 and 15 before the ports were merged.)
+
 Measured by a real edit, not `touch` (under kache a touch is a restore): editing `system-clock` recompiled itself, `studio-engine` and `engine`, in 0.30 s.
 
 ### What the spike proved, and what it didn't
@@ -147,6 +154,15 @@ Corrections to the plan: graph changes cross to the real-time thread as a boxed 
 ## Performance baselines
 
 In `PERF.md` on `rewrite`, with commands. Step 0, machine busy (load 23 to 38): first build 3 m 18 s; empty `target/` restored from kache 0.83 s; warm check 0.06 s; every test, warm, 0.27 s.
+
+Step 1, machine busy (load 9 to 57), `cargo bench -p studio-engine --bench overhead` and the engine's own meters:
+
+| | |
+|---|---|
+| The graph's cost per processor per block | 99 to 104 ns at 64 frames, 172 to 210 ns at 512 |
+| Engine start, `main` to listening | 0.74 to 0.85 ms |
+| Offline render of the click graph (debug build) | 608 to 662 times real time |
+| Load of the whole click graph | 0.016% of the block, peak 0.37%, no block over budget |
 
 ## From you, during the night
 
@@ -183,6 +199,7 @@ All reversible.
 - **Conformance, built**: each contract's promises are one suite that every implementation and fake runs (daw-lite: `timeline` against the document and the fake, `transport` against the controller and its fake). The Testing page, the fakes page and the skill describe what's built. Still to do: a `conformance` kind in the layout tool so the check that every implementation runs its suite is rule 7 (patch written and tested, `examples/daw-lite/tools-layout-conformance.patch`); it goes into architect's `lean` with the other layout changes as `lean-0.1.1`.
 - Found by it: the timeline fake and the real document disagree on two points the contract doesn't state (merging two edits to one clip; bytes that aren't a change). Left out of the suite and listed, not papered over.
 - **`lean-0.1.1`, in the layout tool**: rule 7 (every implementation of a contract with a conformance suite runs it; a `conformance` kind only tests may use), a cap on what an implementation may recompile, workspace crates told apart from crates.io crates of the same name, a crate's own module no longer mistaken for a re-export, errors returned as values, dev-dependency edges counted. **In architect**: `set_latency` public, a getter and a wait for every `#[state]` field of a processor, an instance label on a meter, and `rt::give_back` for freeing memory off the real-time thread.
+- Still to write into the guide, from step 1: a no-allocation test with a driver thread needs a stop guard or a failing check hangs instead of failing; a script that breaks code to watch a test fail must rebuild after restoring, or later measurements use the broken binary; a race-free way for a test to know published state has reached subscribers.
 - Asked for by step 0 (now done in `lean-0.1.1` except the guide wording): the layout tool should take a per-kind cap (`impl-limit = 3`) so Studio's own `xtask/src/bound.rs` can go, should tell workspace crates from crates.io crates of the same name (`time`), and should expose its errors as a value; the guide should say to measure an edit with a real change, not `touch`, and that an app's end-to-end test lives in `tests/`.
 
 ## The machines
@@ -197,8 +214,8 @@ All reversible.
 
 | Host | Threads started | Stopped by me | Running now |
 |---|---|---|---|
-| thebattleship | 9 | 0 | 4 |
-| airlock | 4 | 0 | 2 |
-| voyager | 2 | 0 | 2 |
+| thebattleship | 13 | 0 | 3 |
+| airlock | 4 | 0 | 1 |
+| voyager | 2 | 0 | 0 |
 
 All workers are `claude-opus-5-5`; effort `high` for step 0, the spike and conformance, `medium` for the inventories.
