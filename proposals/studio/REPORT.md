@@ -1,6 +1,6 @@
 # Studio rewrite: the report
 
-Kept current by the orchestrator. Last updated: 2026-11-30, 12:30 UTC (04:30 on thebattleship), after the first inventory came in.
+Kept current by the orchestrator. Last updated: 2026-11-30, 12:40 UTC (04:40 on thebattleship), with three of five inventories in.
 
 ## Where things stand
 
@@ -21,10 +21,10 @@ The groundwork is in place and verified: architect is published on its `lean` br
 |---|---|---|
 | Publish architect (`lean`, tagged) | **done, verified** | `cargo test --workspace --all-features` in the lean checkout: 68 passed, 0 failed, 5 ignored. `git ls-remote` shows `refs/heads/lean` and `refs/tags/lean-0.1.0`; `main` unchanged at `7e36656` |
 | One way to count lines | **done** | `proposals/studio/count.py`. On old Studio at `6985ad98f`: 1,361,314 non-test code lines, 218,700 test lines, 6,725 tests, 2,069,989 physical lines |
-| 0. Workspace, layout check, generator, telemetry, CI | in progress (1 worker, thebattleship) | not verified |
+| 0. Workspace, layout check, generator, telemetry, CI | pushed to `rw/step0-workspace`, worker is getting CI green (first run failed, second running) | not verified by me yet, not merged |
 | Spike: the typed-port processor graph | in progress (1 worker, thebattleship) | not verified |
 | Conformance tests in daw-lite | in progress (1 worker, thebattleship) | not verified |
-| Parity inventory (`PARITY.md`) | 1 of 5 slices in (`parity/dsp.md`, its total checked against `count.py`: 227,856); 4 in progress | the dsp slice's line total re-counted by me and equal |
+| Parity inventory (`PARITY.md`) | 3 of 5 slices in (`parity/dsp.md`, `instruments.md`, `music-lighting.md`); screens has a draft, project not pushed yet | each slice's line total re-counted by me with `count.py` and equal: 227,856, 167,496, 152,949 |
 | Reference baseline: the deleted dsp golden tests restored and run against the old code | in progress (1 worker, airlock) | not verified |
 | 1 to 10 | not started | |
 
@@ -47,6 +47,36 @@ Full list: `proposals/studio/parity/dsp.md`. Three things you should know before
 3. **The "far fewer lines" claim is weak for this slice.** `plugin-faces` (84,541 lines) is not repeated code: measured, 0.5% of it is duplicated functions; it is hand-made vector art, and 62,014 of its lines are guitar-rig faces. The inventory's honest estimate for the slice is about 190,000 lines from 227,856 (17% smaller), from removing the four separate wrappers around the same 15 effects. The big savings, if they exist, are elsewhere.
 
 Also found: the `fts-model-*` crates and the bundled plug-in shells claim the same CLAP and VST3 ids, so a saved project's plug-in id is ambiguous today; the mic-modelling reference test passes silently when its private capture files are missing.
+
+### What the instruments inventory found (32 crates, 167,496 lines)
+
+Full list: `proposals/studio/parity/instruments.md`.
+
+1. **Estimate: about 91,000 lines from 167,496.** But 34,700 of that drop is code that is simply not carried (20,000 of a legacy signal stack no app reaches, 14,700 of unused generated code). On code that is really ported, the estimate is 132,800 to 91,000, about 31% smaller. Estimates, not measurements.
+2. **"Port the tests first" mostly finds nothing to port.** Of 341 tests, 138 are not compiled; the guitar rig has 2 tests; keys, drums and synth have none; about 1,050 were deleted on 2026-10-24. The Kontakt comparisons are Python scripts with no pass threshold (strings measured at -38.7 dB against a -60 dB target).
+3. **The Kontakt null rows cannot close tonight.** Making Kontakt references needs voyager's REAPER and Kontakt by hand. The libraries are on `/run/media/AudioHaven` (thebattleship only).
+4. **The plan's `processor` has no lookahead**, and the orchestral legato needs it. Sent to the worker spiking the processor graph, with two more findings (a cue player needs an audio input; a rig is a graph inside a node).
+5. **Rig songs and setlists collide with the decision that setlists live in the shell.** Each rig has its own profiles, songs, parts and setlists today.
+
+### What the music and lighting inventory found (29 crates, 152,949 lines)
+
+Full list: `proposals/studio/parity/music-lighting.md`.
+
+1. **Keyflow is ported, not depended on by tag.** The separate keyflow repository is archived and older; Studio's copy is the truth.
+2. **"The stage only watches" is not true of today's code.** The show is evaluated inside `ignition-viz`, and only viz sends DMX. Moving cue playback into the engine is new work, not a port. The stage also needs fixture profiles, venue geometry and screen video, not only DMX and the patch.
+3. **The lighting spec is a ready-made parity list**: 491 numbered requirements, 461 with a test. The rewrite should keep the ids.
+4. **The engraver's 940 tests protect less than the number suggests**: 5 image goldens and no layout snapshots. Goldens have to be made from the old engraver before it is ported, or parity is judgement.
+5. `dmx-usb` has no old code (it is new and should not gate the swap); Daslight support is mostly export, not import; the click and spoken guide exists three times and the one that plays has one test.
+
+### Across the three slices so far
+
+| Slice | Old code lines | Estimated after | Of which simply not carried |
+|---|---|---|---|
+| dsp, plug-ins, faces | 227,856 | about 190,000 | small |
+| instruments | 167,496 | about 91,000 | 34,700 |
+| music, lighting | 152,949 | about 146,000 (ported nearly as is) | about 6,300 |
+
+So for 548,000 of the 1.36 million lines, the honest estimate is roughly 427,000: about 22% smaller, not "way less". The remaining two slices (the project and engine middle, and the screens) are where the plan expects wiring to disappear.
 
 ## Recompile numbers
 
@@ -72,6 +102,9 @@ All reversible.
 ## Blocked on you
 
 - **Which plug-in id wins.** The `fts-model-*` crates and the bundled shells both claim e.g. `com.fasttrackstudio.comp`. The rewrite will keep the ids of the bundled shells (what `bundler.toml` ships) unless you say otherwise.
+- **Rig songs and setlists**: rig data, or the shell's? Default tonight: undecided, nothing built on it.
+- **Kontakt references**: the Kontakt null rows need you at voyager (REAPER and Kontakt), and a pass threshold. They can't close unattended.
+- **Corpora outside git**: Finale and MusicXML inputs and the engraver's commercial corpus aren't in the repository, so those rows have no check until real files are committed.
 - **Goldens that no longer match.** If restored golden tests fail against today's old code, they are listed, not re-recorded. Re-recording is your call.
 
 ## Added to the style guide tonight
