@@ -5,16 +5,22 @@
 //! recompiles; `--rebuilds` prints it.
 //!
 //! `cargo xtask new <kind> <name>`: add a crate of that kind to the workspace.
+//!
+//! `cargo xtask conformance`: check that every implementation of a contract
+//! runs the contract's promises (see `conformance.rs`).
 
 use std::{fs, path::Path, process::ExitCode};
 
 use layout::Kind;
+
+mod conformance;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits in the workspace");
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["layout", ..] => layout::main(root, &args[1..]),
+        ["conformance"] => conformance::main(root),
         ["new", kind, name] => match new_crate(root, kind, name) {
             Ok(path) => {
                 println!("new: created {path} and added it to the workspace");
@@ -26,7 +32,7 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: cargo xtask layout [--record | --rebuilds]\n       cargo xtask new <contract|impl|fake|library> <name>");
+            eprintln!("usage: cargo xtask layout [--record | --rebuilds]\n       cargo xtask conformance\n       cargo xtask new <contract|impl|fake|library> <name>");
             ExitCode::from(2)
         }
     }

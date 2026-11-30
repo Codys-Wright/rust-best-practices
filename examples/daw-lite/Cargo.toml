@@ -7,6 +7,7 @@ members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
     "crates/timeline", "crates/timeline-doc", "crates/timeline-fake", "crates/gossip-link",
     "crates/midi", "crates/clip-player", "crates/playback", "crates/telemetry",
+    "crates/transport-fake", "crates/timeline-conformance", "crates/transport-conformance", "crates/playback-conformance",
     "apps/assembly", "apps/session", "apps/session-assembly", "apps/server", "apps/cli", "apps/ui", "apps/web", "apps/desktop",
     "xtask",
 ]
@@ -16,6 +17,7 @@ default-members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
     "crates/timeline", "crates/timeline-doc", "crates/timeline-fake", "crates/gossip-link",
     "crates/midi", "crates/clip-player", "crates/playback", "crates/telemetry",
+    "crates/transport-fake", "crates/timeline-conformance", "crates/transport-conformance", "crates/playback-conformance",
     "apps/assembly", "apps/session", "apps/session-assembly", "apps/server", "apps/cli",
     "xtask",
 ]
@@ -47,6 +49,11 @@ midi = { path = "crates/midi" }
 clip-player = { path = "crates/clip-player" }
 playback = { path = "crates/playback" }
 telemetry = { path = "crates/telemetry" }
+transport-fake = { path = "crates/transport-fake" }
+# Each contract's promises, run by every implementation of it (tests only).
+timeline-conformance = { path = "crates/timeline-conformance" }
+transport-conformance = { path = "crates/transport-conformance" }
+playback-conformance = { path = "crates/playback-conformance" }
 
 # The service and processor macros, from this repository. Each crate turns on
 # only what it uses: contracts none, pairs `rt`, the assembly `tracing`.

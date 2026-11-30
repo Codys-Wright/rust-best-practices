@@ -12,3 +12,7 @@ kind = "fake"
 timeline.workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
+
+[dev-dependencies]
+# The contract's promises: the fake keeps them too (tests/conformance.rs).
+timeline-conformance.workspace = true

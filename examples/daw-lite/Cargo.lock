@@ -742,6 +742,7 @@ dependencies = [
  "architect",
  "midi",
  "playback",
+ "playback-conformance",
  "timeline",
  "transport",
 ]
@@ -5508,6 +5509,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "playback-conformance"
+version = "0.1.0"
+dependencies = [
+ "playback",
+ "timeline",
+ "transport",
+]
+
+[[package]]
 name = "plist"
 version = "1.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6641,6 +6651,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "transport",
+ "transport-fake",
 ]
 
 [[package]]
@@ -7317,11 +7328,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "timeline-conformance"
+version = "0.1.0"
+dependencies = [
+ "timeline",
+]
+
+[[package]]
 name = "timeline-doc"
 version = "0.1.0"
 dependencies = [
  "loro",
  "timeline",
+ "timeline-conformance",
 ]
 
 [[package]]
@@ -7331,6 +7350,7 @@ dependencies = [
  "serde",
  "serde_json",
  "timeline",
+ "timeline-conformance",
 ]
 
 [[package]]
@@ -7668,6 +7688,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "transport-conformance"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "transport",
+]
+
+[[package]]
 name = "transport-engine"
 version = "0.1.0"
 dependencies = [
@@ -7675,6 +7703,18 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "transport",
+ "transport-conformance",
+]
+
+[[package]]
+name = "transport-fake"
+version = "0.1.0"
+dependencies = [
+ "architect",
+ "tokio",
+ "tokio-stream",
+ "transport",
+ "transport-conformance",
 ]
 
 [[package]]

@@ -37,3 +37,6 @@ tracing.workspace = true
 transport = { workspace = true, features = ["fake"] }
 playback = { workspace = true, features = ["fake"] }
 timeline.workspace = true
+# A transport that behaves (an action applies at once), for a test that
+# needs the state an action leads to rather than an answer set in advance.
+transport-fake.workspace = true

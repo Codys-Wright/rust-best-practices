@@ -40,6 +40,9 @@ impl MidiEvent {
 
 /// Where a processor sends MIDI. Called on the audio thread, so an
 /// implementation must not allocate, lock or block.
+// conformance:none. A sink: nothing comes back to check, and its one
+// promise (no allocation, lock or wait) is proved where it's used, by
+// running `process` under `architect::rt::assert_no_alloc`.
 pub trait MidiOut {
     fn send(&mut self, event: MidiEvent);
 }

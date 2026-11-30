@@ -80,6 +80,13 @@ impl TransportProcessor {
         self.now.set(end);
         Block { frames, playing: state.playing, start_beats: state.position_at(start), end_beats: state.position_at(end) }
     }
+
+    /// The state as of the last block. The controller's `state()` reaches
+    /// it once the state pump has run, so a test that drives the pair by
+    /// hand can wait for exactly this.
+    pub fn state(&self) -> TransportState {
+        self.state.get()
+    }
 }
 
 // ── the control half ─────────────────────────────────────────────────────

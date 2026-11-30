@@ -14,3 +14,7 @@ playback.workspace = true
 timeline.workspace = true
 transport.workspace = true
 architect = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+# The contract's promises, run against the pair (tests/conformance.rs).
+playback-conformance.workspace = true
