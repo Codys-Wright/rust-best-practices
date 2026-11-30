@@ -89,6 +89,7 @@ None yet.
 ## From you, during the night
 
 - **12:45 UTC: "I don't need you to rewrite handmade vector stuff… simplify code where it makes sense and keep it where it doesn't make sense to go smaller… be resource and token efficient to get the whole port and have it succeed."** So from here: working code (algorithms, faces, parsers, effects) is **moved with its tests, unchanged** apart from imports and the new crate edges. Lines come out only where they are wiring, facades, duplicate wrappers or dead code. The size estimates above stop being a target; a complete, passing port is the target. Ports run at medium effort with narrow briefs.
+- **12:50 UTC: "let's not wait on CI, let's just get this all done locally."** So the gate for merging into `rewrite` is local: fmt, clippy with `-D warnings` on all targets, every test, and `cargo xtask layout`, run by the worker and run again by me before the merge. The CI workflow stays in the branch but nobody waits for it. **This changes item 3 of the swap gate** ("CI is green") to "the same checks pass locally on `rewrite`"; the other four items stand as written.
 
 ## Decisions made tonight that you might have made differently
 
