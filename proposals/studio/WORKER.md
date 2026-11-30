@@ -16,6 +16,13 @@ Look at `features/project/mixer/mixer`, `features/project/routing/routing`, `fea
 
 Wiring a contract into `project` (so its actions are stored and undone) touches files other workers also touch. Do it last, in its own commit, as small as it can be.
 
+## Three places every new piece of document state must reach
+A contract whose state belongs to the project is not finished until it is in all three; each has a test that fails until it is:
+1. **Storage**: `features/project/document/loro-project` (both holders, `project-document` and `session-history`, get it from there), with `project`'s action type wrapping the contract's actions, and `project-conformance` exercising them.
+2. **The `.session` text**: `features/project/document/session-text` writes every field (the writer takes values apart with no `..`, so a new field is a compile error until it is written); complete, deterministic, ids in the text, and import produces the contract's own actions (one text edit = one action). See `features/project/document/README.md`, "Adding a kind of state".
+3. **The action table**: `features/control/actions` gives every action of every contract one stable, unique name (`mixer.set_volume`); its test fails until each action has a line. Bare action names must be unique across contracts.
+Then regenerate `reference/6985ad98f/ACTION-COVERAGE.md` (`UPDATE_COVERAGE=1 cargo test -p actions --test coverage`) after adding honest judgments to `coverage.tsv`: "covered" only when an action in a contract does that thing.
+
 ## Tests and the gate
 New code gets tests and you run them: one test per action for what it does, one for each way it is refused, property tests where an invariant is cheap. No sleeps, devices or network. Moved code keeps its tests; they need not be run now.
 
