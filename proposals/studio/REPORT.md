@@ -86,6 +86,10 @@ None yet: `rewrite` has no crates.
 
 None yet.
 
+## From you, during the night
+
+- **12:45 UTC: "I don't need you to rewrite handmade vector stuff… simplify code where it makes sense and keep it where it doesn't make sense to go smaller… be resource and token efficient to get the whole port and have it succeed."** So from here: working code (algorithms, faces, parsers, effects) is **moved with its tests, unchanged** apart from imports and the new crate edges. Lines come out only where they are wiring, facades, duplicate wrappers or dead code. The size estimates above stop being a target; a complete, passing port is the target. Ports run at medium effort with narrow briefs.
+
 ## Decisions made tonight that you might have made differently
 
 All reversible.
