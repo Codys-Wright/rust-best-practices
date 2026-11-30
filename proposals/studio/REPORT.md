@@ -27,7 +27,7 @@ The skeleton's first pieces are verified and merged: the workspace with its layo
 | Architect `lean-0.1.1` and the guide's copy | **done, verified, tagged** (`lean` at `694f52c`, tag `lean-0.1.1`; architect `main` unchanged). The guide's copy is synced and merged into `studio-rewrite` | I re-ran: lean workspace 86 tests passed, clippy `-D warnings` clean; daw-lite on the synced copy 80 passed, 0 failed, `cargo xtask layout`: "26 crates, every rule holds". Studio's `rewrite` still pins `lean-0.1.0`; the pin moves after step 1 merges |
 | Conformance tests in daw-lite | **done, verified, merged into `studio-rewrite`** | I re-ran in the dev shell: daw-lite 87 tests passed, 0 failed; clippy all targets clean; `cargo xtask layout` passes (26 crates); the docs excerpt test passes (160) |
 | Parity inventory | **all 5 slices in and merged** (`parity/project.md`, `dsp.md`, `instruments.md`, `music-lighting.md`, `screens.md`) | each slice's line total re-counted by me with `count.py` and equal; the five sum to 1,361,313 of old Studio's 1,361,314 |
-| `PARITY.md`: one row per feature, from the five slices; the plan corrected for what they found | in progress (1 worker, thebattleship) | not verified |
+| `PARITY.md`: the list the swap is gated on | **written and merged**: 94 gated rows, 31 not carried, 7 gate items, 12 that need you. **0 of 94 done**; 7 in progress (music) | its line arithmetic adds to 1,361,313 of 1,361,314; `python3 build.py` still passes on the corrected plan |
 | Port: music into `features/music/` and `apps/kf`, `apps/keyflow-lsp` | **moved, verified, merged into `rewrite` (`3680305`)**. Not a parity row closed: see below | I ran `just ci` at the branch head: exit 0; 2,664 tests passed, 0 failed, 75 ignored (every one ignored in the old code too); layout passes after the merge |
 | Port: dsp algorithms (`dsp-core` and the effect families) into `features/dsp/`, as libraries, with the deleted tests restored | in progress (1 worker, thebattleship) | not verified |
 | Port: lighting libraries into `features/lighting/` | in progress (1 worker, airlock) | not verified |
@@ -36,7 +36,7 @@ The skeleton's first pieces are verified and merged: the workspace with its layo
 
 ## Parity
 
-`PARITY.md` doesn't exist yet; five workers are writing it by area. Until it does, the honest summary is: **0 features at parity.**
+The list is `proposals/studio/PARITY.md`: 94 gated feature rows. **0 are done.** Seven (the music rows) are in progress: moved and green, with their remaining checks named in the row. The table below is the short view; `PARITY.md` is the truth.
 
 | Feature | Old lines | New lines | Tests | State |
 |---|---|---|---|---|
