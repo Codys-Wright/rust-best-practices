@@ -47,6 +47,8 @@ pub enum TimelineAction {
     MoveClip { id: ClipId, track: u32, start_beats: f64 },
     /// Remove a clip.
     RemoveClip { id: ClipId },
+    /// Cut a clip in two at a position inside it. The second half gets `new_id`.
+    SplitClip { id: ClipId, at_beats: f64, new_id: ClipId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error, Serialize, Deserialize)]
@@ -58,6 +60,8 @@ pub enum TimelineError {
     ClipExists { id: ClipId },
     #[error("that position is off the timeline")]
     OffTheTimeline,
+    #[error("that position isn't inside the clip")]
+    NotInsideClip,
 }
 
 /// The clips, in id order.
@@ -105,6 +109,17 @@ impl Timeline {
                     return Err(TimelineError::NoSuchClip { id });
                 }
             }
+            TimelineAction::SplitClip { new_id, .. } if self.clip(new_id).is_some() => return Err(TimelineError::ClipExists { id: new_id }),
+            TimelineAction::SplitClip { id, at_beats, new_id } => {
+                let clip = clips.iter_mut().find(|clip| clip.id == id).ok_or(TimelineError::NoSuchClip { id })?;
+                let end = clip.start_beats + clip.length_beats;
+                if !(at_beats > clip.start_beats && at_beats < end) {
+                    return Err(TimelineError::NotInsideClip);
+                }
+                clip.length_beats = at_beats - clip.start_beats;
+                let second = Clip { id: new_id, track: clip.track, start_beats: at_beats, length_beats: end - at_beats };
+                clips.push(second);
+            }
         }
         Ok(Self::from_clips(clips))
     }
@@ -134,6 +149,20 @@ mod tests {
         assert_eq!(timeline.apply(MoveClip { id: ClipId(1), track: 9, start_beats: 0.0 }), Err(TimelineError::OffTheTimeline));
         assert_eq!(timeline.apply(MoveClip { id: ClipId(1), track: 0, start_beats: f64::NAN }), Err(TimelineError::OffTheTimeline));
         assert_eq!(timeline.apply(RemoveClip { id: ClipId(7) }), Err(TimelineError::NoSuchClip { id: ClipId(7) }));
+    }
+
+    #[test]
+    fn a_split_makes_two_clips_that_cover_the_same_time() {
+        let timeline = Timeline::default().apply(AddClip { clip: clip(1, 2, 8.0) }).unwrap(); // beats 8 to 12
+        let split = timeline.apply(SplitClip { id: ClipId(1), at_beats: 9.0, new_id: ClipId(2) }).unwrap();
+        assert_eq!(split.clips(), [
+            Clip { id: ClipId(1), track: 2, start_beats: 8.0, length_beats: 1.0 },
+            Clip { id: ClipId(2), track: 2, start_beats: 9.0, length_beats: 3.0 },
+        ]);
+        for outside in [8.0, 12.0, 20.0, f64::NAN] {
+            assert_eq!(timeline.apply(SplitClip { id: ClipId(1), at_beats: outside, new_id: ClipId(2) }), Err(TimelineError::NotInsideClip));
+        }
+        assert_eq!(timeline.apply(SplitClip { id: ClipId(1), at_beats: 9.0, new_id: ClipId(1) }), Err(TimelineError::ClipExists { id: ClipId(1) }));
     }
 
     #[test]

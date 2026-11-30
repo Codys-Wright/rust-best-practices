@@ -19,6 +19,8 @@ fn the_document_does_what_the_contract_says() {
         MoveClip { id: ClipId(2), track: 9, start_beats: 0.0 },   // refused: no such track
         RemoveClip { id: ClipId(1) },
         RemoveClip { id: ClipId(1) },                             // refused: gone
+        SplitClip { id: ClipId(2), at_beats: 13.0, new_id: ClipId(3) },
+        SplitClip { id: ClipId(2), at_beats: 15.0, new_id: ClipId(4) }, // refused: no longer inside
     ];
     let (mut model, mut doc) = (Timeline::default(), TimelineDoc::new(1));
     for action in actions {
@@ -64,4 +66,27 @@ fn undo_takes_back_your_own_action_only() {
     // Cody's move is taken back. Carter's clip is still there.
     assert_eq!(cody.view().clips(), [clip(1, 0, 0.0), clip(2, 3, 0.0)]);
     assert_eq!(carter.view(), cody.view());
+}
+
+#[test]
+fn several_actions_are_one_step_and_all_or_nothing() {
+    let (mut cody, mut carter) = (TimelineDoc::new(1), TimelineDoc::new(2));
+    let setup = cody.execute_all(&[AddClip { clip: clip(1, 0, 0.0) }, AddClip { clip: clip(2, 1, 0.0) }]).unwrap();
+    carter.import(&setup);
+
+    // Move both clips together: one change to send.
+    let moved = cody
+        .execute_all(&[MoveClip { id: ClipId(1), track: 0, start_beats: 8.0 }, MoveClip { id: ClipId(2), track: 1, start_beats: 8.0 }])
+        .unwrap();
+    carter.import(&moved);
+    assert_eq!(carter.view().clips(), [clip(1, 0, 8.0), clip(2, 1, 8.0)]);
+
+    // One undo takes both moves back.
+    carter.import(&cody.undo().unwrap());
+    assert_eq!(carter.view().clips(), [clip(1, 0, 0.0), clip(2, 1, 0.0)]);
+
+    // If any action in a batch is refused, none of them happens.
+    let bad = cody.execute_all(&[MoveClip { id: ClipId(1), track: 3, start_beats: 4.0 }, RemoveClip { id: ClipId(9) }]);
+    assert_eq!(bad, Err(TimelineError::NoSuchClip { id: ClipId(9) }));
+    assert_eq!(cody.view().clips(), [clip(1, 0, 0.0), clip(2, 1, 0.0)]);
 }

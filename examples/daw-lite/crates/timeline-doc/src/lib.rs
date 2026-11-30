@@ -44,32 +44,49 @@ impl TimelineDoc {
     /// Run an action on this copy. Returns the bytes of the change, to send
     /// to every other device.
     pub fn execute(&mut self, action: TimelineAction) -> Result<Vec<u8>, TimelineError> {
-        self.view().apply(action)?; // the contract's rule decides
+        self.execute_all(&[action])
+    }
+
+    /// Run several actions as **one step**: all of them or none, one change
+    /// to send, and one press of Undo to take them all back.
+    pub fn execute_all(&mut self, actions: &[TimelineAction]) -> Result<Vec<u8>, TimelineError> {
+        // The contract's rule decides, for the whole batch, before anything is written.
+        actions.iter().try_fold(self.view(), |timeline, action| timeline.apply(*action))?;
         let before = self.doc.oplog_vv();
-        let clips = self.doc.get_map("clips");
-        let edit = || -> loro::LoroResult<()> {
-            match action {
-                TimelineAction::AddClip { clip } => {
-                    let fields = clips.insert_container(&clip.id.0.to_string(), LoroMap::new())?;
-                    fields.insert("track", i64::from(clip.track))?;
-                    fields.insert("start", clip.start_beats)?;
-                    fields.insert("length", clip.length_beats)?;
-                }
-                TimelineAction::MoveClip { id, track, start_beats } => {
-                    // One field per fact: a move by someone else to another
-                    // track and a move by us along the track both survive.
-                    if let Some(fields) = self.fields(id) {
-                        fields.insert("track", i64::from(track))?;
-                        fields.insert("start", start_beats)?;
-                    }
-                }
-                TimelineAction::RemoveClip { id } => clips.delete(&id.0.to_string())?,
-            }
-            Ok(())
-        };
-        edit().expect("an edit to our own document");
+        for action in actions {
+            self.write(*action).expect("an edit to our own document");
+        }
         self.doc.commit();
         Ok(self.changes_since(&before))
+    }
+
+    /// Write one action into the document. One field per fact, so edits by
+    /// different people to different fields of a clip both survive a merge.
+    fn write(&self, action: TimelineAction) -> loro::LoroResult<()> {
+        let clips = self.doc.get_map("clips");
+        let add = |clip: Clip| -> loro::LoroResult<()> {
+            let fields = clips.insert_container(&clip.id.0.to_string(), LoroMap::new())?;
+            fields.insert("track", i64::from(clip.track))?;
+            fields.insert("start", clip.start_beats)?;
+            fields.insert("length", clip.length_beats)
+        };
+        match action {
+            TimelineAction::AddClip { clip } => add(clip)?,
+            TimelineAction::MoveClip { id, track, start_beats } => {
+                if let Some(fields) = self.fields(id) {
+                    fields.insert("track", i64::from(track))?;
+                    fields.insert("start", start_beats)?;
+                }
+            }
+            TimelineAction::RemoveClip { id } => clips.delete(&id.0.to_string())?,
+            TimelineAction::SplitClip { id, at_beats, new_id } => {
+                if let (Some(fields), Some(clip)) = (self.fields(id), self.view().clip(id).copied()) {
+                    fields.insert("length", at_beats - clip.start_beats)?;
+                    add(Clip { id: new_id, track: clip.track, start_beats: at_beats, length_beats: clip.start_beats + clip.length_beats - at_beats })?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Take back this device's last action, leaving everyone else's alone.

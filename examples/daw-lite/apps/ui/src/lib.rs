@@ -8,24 +8,28 @@
 //!
 //! - **Document** (the clips): in the [`Session`]'s shared timeline, changed
 //!   only by actions. An action applies here at once and is sent to the rest.
-//! - **Presence** (cursors, selections, drags in progress): in the session,
-//!   sent as it changes, never saved.
+//! - **Presence** (pointers, tools, selections, marquees, drags in progress,
+//!   time selections): in the session, sent at a steady rate, never saved.
 //! - **Room** (the transport): mirrored from the engine.
-//! - **View** (what this window is dragging): a local signal.
+//! - **View** (the gesture this window is in the middle of): a local signal.
 
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 
 use dioxus::prelude::*;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures_util::StreamExt;
-use session::{Frame, Presence, Session};
+use session::{Frame, Presence, Session, Tool};
 use timeline::{Clip, ClipId, TRACKS, TimelineAction};
 use transport::{Micros, TransportAction, TransportState, Update};
 
 const WIDTH: f64 = 800.0;
 const ROW: f64 = 44.0;
+const RULER: f64 = 25.0;
 const BEATS_PER_BAR: f64 = 4.0;
 const NEW_CLIP_BEATS: f64 = 4.0;
+/// Presence goes out at most once every this many frames: 30 times a second
+/// on a 60 Hz screen, however fast the pointer moves.
+const PRESENCE_EVERY_FRAMES: u32 = 2;
 /// How often we repeat our presence and say what we have (about two seconds).
 const HEARTBEAT_FRAMES: u32 = 120;
 
@@ -52,11 +56,36 @@ struct Mirror {
     clock_offset: f64,
 }
 
-/// View state: the clip this window is dragging, and where in the clip it was grabbed.
+/// View state: what this window's pointer is in the middle of.
 #[derive(Clone, Copy, PartialEq)]
-struct Drag {
-    clip: ClipId,
-    grab_beats: f64,
+enum Gesture {
+    /// Dragging the selection, from this point (rows, beats).
+    Drag(f64, f64),
+    /// Drawing a marquee, from this corner.
+    Marquee(f64, f64),
+    /// Selecting time on the ruler, from this beat.
+    Time(f64),
+}
+
+/// Where a clip is drawn for someone: moved along with their selection while
+/// they drag it. Used for our own clips, for other people's ghosts, and for
+/// the drop itself, so all three always agree.
+fn placed(clip: &Clip, by: &Presence, length: f64) -> (u32, f64) {
+    match by.dragging {
+        Some((tracks, beats)) if by.selected.contains(&clip.id) => (
+            (i64::from(clip.track) + i64::from(tracks)).clamp(0, i64::from(TRACKS) - 1) as u32,
+            (clip.start_beats + beats).clamp(0.0, (length - clip.length_beats).max(0.0)),
+        ),
+        _ => (clip.track, clip.start_beats),
+    }
+}
+
+fn colour(hue: u16, lightness: u8) -> String {
+    format!("hsl({hue} 70% {lightness}%)")
+}
+
+fn razor_held(e: &MouseEvent) -> bool {
+    e.modifiers().contains(Modifiers::CONTROL) || e.modifiers().contains(Modifiers::META)
 }
 
 #[component]
@@ -71,9 +100,10 @@ pub fn App() -> Element {
     let mut session = use_signal(|| Session::new(platform.peer, platform.name.clone()));
     let mut mirror = use_signal(|| None::<Mirror>);
     let mut refused = use_signal(|| None::<String>);
-    let mut drag = use_signal(|| None::<Drag>);
+    let mut gesture = use_signal(|| None::<Gesture>);
     let mut made = use_signal(|| 0u64);
     let mut heartbeat = use_signal(|| 0u32);
+    let mut presence_changed = use_hook(|| CopyValue::new(false));
 
     // Frames in. Everything that arrived since we last looked is taken as one batch.
     let incoming = platform.incoming.clone();
@@ -102,12 +132,26 @@ pub fn App() -> Element {
         }
     });
 
+    // Presence out, at a steady rate: the pointer can move a thousand times
+    // a second, and everyone else still gets 30 updates.
+    use_future(move || async move {
+        loop {
+            for _ in 0..PRESENCE_EVERY_FRAMES {
+                next_frame().await;
+            }
+            if presence_changed() {
+                presence_changed.set(false);
+                let frame = session.write().presence_frame();
+                send(frame);
+            }
+        }
+    });
+
     // Now and then: repeat our presence (so newcomers see us), and say what
     // we have (so anything that went missing is sent again).
     use_future(move || async move {
         loop {
-            let hello = session.write().presence_frame();
-            send(hello);
+            presence_changed.set(true);
             send(session.read().version());
             heartbeat += 1; // also re-renders, so people who left disappear
             for _ in 0..HEARTBEAT_FRAMES {
@@ -122,34 +166,34 @@ pub fn App() -> Element {
     let me = session.read().me().clone();
     let others = session.read().others();
 
-    // Where the pointer is, in tracks and beats. Nothing inside the tracks
+    // Where the pointer is, in rows and beats. Nothing inside the tracks
     // takes pointer events, so coordinates are always the tracks' own.
     let at = move |e: &MouseEvent| {
         let point = e.element_coordinates();
-        (((point.y / ROW).max(0.0) as u32).min(TRACKS - 1), (point.x / WIDTH * length).clamp(0.0, length))
+        ((point.y / ROW).clamp(0.0, f64::from(TRACKS) - 0.001), (point.x / WIDTH * length).clamp(0.0, length))
     };
-    let clip_at = move |track: u32, beats: f64| {
+    let clip_at = move |rows: f64, beats: f64| {
         let timeline = session.read().timeline();
-        timeline.clips().iter().rev().find(|c| c.track == track && beats >= c.start_beats && beats < c.start_beats + c.length_beats).copied()
+        timeline.clips().iter().rev().find(|c| c.track == rows as u32 && beats >= c.start_beats && beats < c.start_beats + c.length_beats).copied()
     };
     let mut present = move |change: &dyn Fn(&mut Presence)| {
-        let frame = session.write().update_presence(change);
-        frame.into_iter().for_each(send);
-    };
-    let mut run = move |action: TimelineAction| match session.write().execute(action) {
-        Ok(frame) => send(frame),
-        Err(why) => refused.set(Some(why.to_string())),
-    };
-
-    let remove_selected = move |_| {
-        if let Some(id) = session.read().me().selected {
-            run(TimelineAction::RemoveClip { id });
-            present(&|p| p.selected = None);
+        if session.write().change_presence(change) {
+            presence_changed.set(true);
         }
     };
-    let undo = move |_| {
-        let frame = session.write().undo();
-        frame.into_iter().for_each(send);
+    let mut run = move |actions: &[TimelineAction]| {
+        if actions.is_empty() {
+            return;
+        }
+        let done = session.write().execute_all(actions);
+        match done {
+            Ok(frame) => send(frame),
+            Err(why) => refused.set(Some(why.to_string())),
+        }
+    };
+    let mut new_id = move || {
+        made += 1;
+        ClipId((platform.peer << 20) | made())
     };
 
     rsx! {
@@ -158,59 +202,143 @@ pub fn App() -> Element {
             header {
                 h1 { "daw-lite" }
                 span { class: "people",
-                    span { class: "person", style: "background: hsl({me.hue} 70% 45%)", "{me.name} (you)" }
+                    span { class: "person", style: "background: {colour(me.hue, 45)}", "{me.name} (you)" }
                     for (peer, person) in others.iter() {
-                        span { key: "{peer}", class: "person", style: "background: hsl({person.hue} 70% 45%)", "{person.name}" }
+                        span { key: "{peer}", class: "person", style: "background: {colour(person.hue, 45)}", "{person.name}" }
                     }
                 }
             }
 
             div { class: "stage",
-                Ruler { length, on_seek: move |beats| send(Frame::Action(TransportAction::Seek { beats })) }
+                // The ruler: click to seek, drag to select time.
                 div {
-                    class: "tracks",
+                    class: "ruler",
+                    onmousedown: move |e| gesture.set(Some(Gesture::Time(e.element_coordinates().x / WIDTH * length))),
+                    onmousemove: move |e| {
+                        if let Some(Gesture::Time(from)) = gesture() {
+                            let to = (e.element_coordinates().x / WIDTH * length).clamp(0.0, length);
+                            if (to - from).abs() > 0.25 {
+                                present(&|p| p.time_selection = Some((from.min(to).round(), from.max(to).round())));
+                            }
+                        }
+                    },
+                    onmouseup: move |e| {
+                        let to = e.element_coordinates().x / WIDTH * length;
+                        // A click (no real drag) seeks, and clears the time selection.
+                        if let Some(Gesture::Time(from)) = gesture.take()
+                            && (to - from).abs() <= 0.25
+                        {
+                            present(&|p| p.time_selection = None);
+                            send(Frame::Action(TransportAction::Seek { beats: to.clamp(0.0, length) }));
+                        }
+                    },
+                    onmouseleave: move |_| if matches!(gesture(), Some(Gesture::Time(_))) { gesture.set(None) },
+                    for n in 0..(length / BEATS_PER_BAR) as usize {
+                        div { class: "bar", style: "left: {n as f64 * BEATS_PER_BAR / length * 100.0}%", "{n + 1}" }
+                    }
+                }
+
+                div {
+                    class: if me.tool == Tool::Razor { "tracks razoring" } else { "tracks" },
                     style: "height: {ROW * f64::from(TRACKS)}px",
                     onmousemove: move |e| {
-                        let (track, beats) = at(&e);
-                        let dragging = drag().map(|d| (d.clip, track, (beats - d.grab_beats).round().clamp(0.0, length - 1.0)));
+                        let (rows, beats) = at(&e);
+                        let (razor, moving) = (razor_held(&e), gesture());
                         present(&|p| {
-                            p.cursor = Some((track, (beats * 4.0).round() / 4.0));
-                            if dragging.is_some() {
-                                p.dragging = dragging;
+                            p.cursor = Some((rows, beats));
+                            p.tool = if razor { Tool::Razor } else { Tool::Pointer };
+                            match moving {
+                                Some(Gesture::Drag(from_rows, from_beats)) => {
+                                    p.dragging = Some((rows as i32 - from_rows as i32, (beats - from_beats).round()));
+                                }
+                                Some(Gesture::Marquee(from_rows, from_beats)) => p.marquee = Some(((from_rows, from_beats), (rows, beats))),
+                                _ => {}
                             }
                         });
                     },
                     onmousedown: move |e| {
-                        let (track, beats) = at(&e);
-                        let hit = clip_at(track, beats);
-                        drag.set(hit.map(|c| Drag { clip: c.id, grab_beats: beats - c.start_beats }));
-                        present(&|p| {
-                            p.selected = hit.map(|c| c.id);
-                            p.dragging = hit.map(|c| (c.id, c.track, c.start_beats));
-                        });
-                    },
-                    // The drop: one change to the document, however long the drag was.
-                    onmouseup: move |_| {
-                        let dropped = session.read().me().dragging;
-                        if let (Some(_), Some((id, track, start_beats))) = (drag.take(), dropped) {
-                            if clip_at(track, start_beats).is_none_or(|c| c.id != id || c.start_beats != start_beats) {
-                                run(TimelineAction::MoveClip { id, track, start_beats });
+                        let (rows, beats) = at(&e);
+                        let hit = clip_at(rows, beats);
+                        let shift = e.modifiers().contains(Modifiers::SHIFT);
+                        if razor_held(&e) {
+                            // The razor: cut the clip under the pointer, on the quarter beat.
+                            if let Some(clip) = hit {
+                                let id = new_id();
+                                run(&[TimelineAction::SplitClip { id: clip.id, at_beats: (beats * 4.0).round() / 4.0, new_id: id }]);
                             }
+                        } else if let Some(clip) = hit {
+                            // A clip: select it (Shift adds), and start dragging the selection.
+                            present(&|p| {
+                                if !p.selected.contains(&clip.id) {
+                                    if !shift {
+                                        p.selected.clear();
+                                    }
+                                    p.selected.push(clip.id);
+                                }
+                                p.dragging = Some((0, 0.0));
+                            });
+                            gesture.set(Some(Gesture::Drag(rows, beats)));
+                        } else {
+                            // Empty space: start a marquee.
+                            present(&|p| {
+                                if !shift {
+                                    p.selected.clear();
+                                }
+                                p.marquee = Some(((rows, beats), (rows, beats)));
+                            });
+                            gesture.set(Some(Gesture::Marquee(rows, beats)));
                         }
-                        present(&|p| p.dragging = None);
+                    },
+                    onmouseup: move |_| {
+                        let mine = session.read().me().clone();
+                        let timeline = session.read().timeline();
+                        match gesture.take() {
+                            // The drop: every selected clip moves, as one step.
+                            Some(Gesture::Drag(..)) => {
+                                let moves: Vec<TimelineAction> = timeline
+                                    .clips()
+                                    .iter()
+                                    .filter(|clip| mine.selected.contains(&clip.id))
+                                    .filter_map(|clip| {
+                                        let (track, start_beats) = placed(clip, &mine, length);
+                                        ((track, start_beats) != (clip.track, clip.start_beats)).then_some(TimelineAction::MoveClip { id: clip.id, track, start_beats })
+                                    })
+                                    .collect();
+                                run(&moves);
+                            }
+                            // The marquee: select what it covers.
+                            Some(Gesture::Marquee(..)) => {
+                                if let Some(((r0, b0), (r1, b1))) = mine.marquee {
+                                    let (top, bottom, left, right) = (r0.min(r1), r0.max(r1), b0.min(b1), b0.max(b1));
+                                    let covered: Vec<ClipId> = timeline
+                                        .clips()
+                                        .iter()
+                                        .filter(|c| f64::from(c.track) < bottom && f64::from(c.track + 1) > top && c.start_beats < right && c.start_beats + c.length_beats > left)
+                                        .map(|c| c.id)
+                                        .collect();
+                                    present(&|p| {
+                                        for id in &covered {
+                                            if !p.selected.contains(id) {
+                                                p.selected.push(*id);
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                            _ => {}
+                        }
+                        present(&|p| (p.dragging, p.marquee) = (None, None));
                     },
                     onmouseleave: move |_| {
-                        drag.set(None);
-                        present(&|p| (p.cursor, p.dragging) = (None, None));
+                        gesture.set(None);
+                        present(&|p| (p.cursor, p.dragging, p.marquee) = (None, None, None));
                     },
                     ondoubleclick: move |e| {
-                        let (track, beats) = at(&e);
-                        if clip_at(track, beats).is_none() {
-                            made += 1;
-                            let id = ClipId((platform.peer << 20) | made());
-                            let clip = Clip { id, track, start_beats: beats.floor(), length_beats: NEW_CLIP_BEATS };
-                            run(TimelineAction::AddClip { clip });
-                            present(&|p| p.selected = Some(id));
+                        let (rows, beats) = at(&e);
+                        if clip_at(rows, beats).is_none() {
+                            let id = new_id();
+                            run(&[TimelineAction::AddClip { clip: Clip { id, track: rows as u32, start_beats: beats.floor(), length_beats: NEW_CLIP_BEATS } }]);
+                            present(&|p| p.selected = vec![id]);
                         }
                     },
 
@@ -220,24 +348,41 @@ pub fn App() -> Element {
                     for clip in clips.iter() {
                         ClipBox { key: "{clip.id.0}", clip: *clip, length, me: me.clone(), others: others.clone() }
                     }
-                    // Other people's drags and cursors.
+                    // Everyone else: their selection as they drag it, their marquee, their pointer.
                     for (peer, person) in others.iter() {
-                        if let Some((_, track, start)) = person.dragging {
-                            div {
-                                key: "drag-{peer}",
-                                class: "ghost",
-                                style: "left: {start / length * 100.0}%; top: {f64::from(track) * ROW + 4.0}px; width: {NEW_CLIP_BEATS / length * 100.0}%; border-color: hsl({person.hue} 70% 55%)",
+                        if person.dragging.is_some() {
+                            for clip in clips.iter().filter(|c| person.selected.contains(&c.id)) {
+                                div {
+                                    key: "ghost-{peer}-{clip.id.0}",
+                                    class: "ghost",
+                                    style: "left: {placed(clip, person, length).1 / length * 100.0}%; top: {f64::from(placed(clip, person, length).0) * ROW + 4.0}px; width: {clip.length_beats / length * 100.0}%; border-color: {colour(person.hue, 55)}",
+                                }
                             }
                         }
-                        if let Some((track, beats)) = person.cursor {
-                            div {
-                                key: "cursor-{peer}",
-                                class: "cursor",
-                                style: "left: {beats / length * 100.0}%; top: {f64::from(track) * ROW}px; background: hsl({person.hue} 70% 55%)",
-                                span { style: "background: hsl({person.hue} 70% 45%)", "{person.name}" }
-                            }
+                        if let Some(((r0, b0), (r1, b1))) = person.marquee {
+                            Marquee { key: "marquee-{peer}", corners: (r0, b0, r1, b1), length, hue: person.hue }
+                        }
+                        if let Some((rows, beats)) = person.cursor {
+                            Pointer { key: "pointer-{peer}", rows, beats, length, razor: person.tool == Tool::Razor, name: person.name.clone(), hue: person.hue }
                         }
                     }
+                    // Our own marquee, and our own razor line (the system draws our pointer).
+                    if let Some(((r0, b0), (r1, b1))) = me.marquee {
+                        Marquee { corners: (r0, b0, r1, b1), length, hue: me.hue }
+                    }
+                    if let (Tool::Razor, Some((rows, beats))) = (me.tool, me.cursor) {
+                        div { class: "razor", style: "left: {beats / length * 100.0}%; top: {rows.floor() * ROW}px; background: {colour(me.hue, 60)}" }
+                    }
+                }
+
+                // Time selections, over the ruler and every track.
+                for (peer, person) in others.iter() {
+                    if let Some((from, to)) = person.time_selection {
+                        div { key: "time-{peer}", class: "time", style: "left: {from / length * 100.0}%; width: {(to - from) / length * 100.0}%; background: hsl({person.hue} 70% 55% / .16); border-color: {colour(person.hue, 55)}" }
+                    }
+                }
+                if let Some((from, to)) = me.time_selection {
+                    div { class: "time", style: "left: {from / length * 100.0}%; width: {(to - from) / length * 100.0}%; background: hsl({me.hue} 70% 55% / .22); border-color: {colour(me.hue, 60)}" }
                 }
                 if let Some(mirror) = mirror() {
                     Playhead { mirror }
@@ -261,8 +406,24 @@ pub fn App() -> Element {
                 } else {
                     span { class: "hint", "Connecting to the engine…" }
                 }
-                button { disabled: me.selected.is_none(), onclick: remove_selected, "Remove clip" }
-                button { onclick: undo, "Undo" }
+                button {
+                    disabled: me.selected.is_empty(),
+                    // Removing the whole selection is one step.
+                    onclick: move |_| {
+                        let selected = session.read().me().selected.clone();
+                        let removals: Vec<TimelineAction> = selected.iter().map(|id| TimelineAction::RemoveClip { id: *id }).collect();
+                        run(&removals);
+                        present(&|p| p.selected.clear());
+                    },
+                    "Remove"
+                }
+                button {
+                    onclick: move |_| {
+                        let frame = session.write().undo();
+                        frame.into_iter().for_each(send);
+                    },
+                    "Undo"
+                }
                 if let Some(Mirror { state, .. }) = mirror() {
                     label {
                         "Tempo "
@@ -274,7 +435,10 @@ pub fn App() -> Element {
                     }
                 }
             }
-            p { class: "hint", "Double-click a track to add a clip. Drag a clip to move it. Click the ruler to seek." }
+            p { class: "hint",
+                "Double-click a track to add a clip. Drag a clip to move it; drag empty space to select several (Shift adds). "
+                "Hold Ctrl for the razor and click a clip to cut it. Drag along the ruler to select time; click it to seek."
+            }
             if let Some(why) = refused() {
                 p { class: "refused", onclick: move |_| refused.set(None), "Refused: {why}" }
             }
@@ -282,18 +446,15 @@ pub fn App() -> Element {
     }
 }
 
-/// One clip. While we drag it, it's drawn where our presence says it is;
-/// the document doesn't change until the drop.
+/// One clip. While we drag our selection it's drawn where our presence says
+/// it is; the document doesn't change until the drop.
 #[component]
 fn ClipBox(clip: Clip, length: f64, me: Presence, others: Vec<(u64, Presence)>) -> Element {
-    let (track, start) = match me.dragging {
-        Some((id, track, start)) if id == clip.id => (track, start),
-        _ => (clip.track, clip.start_beats),
-    };
-    // Outlined in the colour of whoever has it selected.
-    let selected_by = if me.selected == Some(clip.id) { Some(me.hue) } else { others.iter().find(|(_, p)| p.selected == Some(clip.id)).map(|(_, p)| p.hue) };
-    // Always set, so a selection that moves on is overwritten, not left behind.
-    let outline = selected_by.map_or("transparent".to_string(), |hue| format!("hsl({hue} 70% 55%)"));
+    let (track, start) = placed(&clip, &me, length);
+    // Outlined in the colour of whoever has it selected. Always set, so a
+    // selection that moves on is overwritten, not left behind.
+    let selected_by = if me.selected.contains(&clip.id) { Some(me.hue) } else { others.iter().find(|(_, p)| p.selected.contains(&clip.id)).map(|(_, p)| p.hue) };
+    let outline = selected_by.map_or("transparent".to_string(), |hue| colour(hue, 55));
     rsx! {
         div {
             class: "clip",
@@ -302,16 +463,34 @@ fn ClipBox(clip: Clip, length: f64, me: Presence, others: Vec<(u64, Presence)>) 
     }
 }
 
+/// Someone else's pointer: an arrow with their name, or a razor line across
+/// the track when that's the tool they hold. It glides between updates.
 #[component]
-fn Ruler(length: f64, on_seek: EventHandler<f64>) -> Element {
-    let bars = (length / BEATS_PER_BAR) as usize;
+fn Pointer(rows: f64, beats: f64, length: f64, razor: bool, name: String, hue: u16) -> Element {
+    let left = beats / length * 100.0;
+    rsx! {
+        if razor {
+            div { class: "razor glide", style: "left: {left}%; top: {rows.floor() * ROW}px; background: {colour(hue, 55)}",
+                span { class: "tag", style: "background: {colour(hue, 45)}", "{name} · razor" }
+            }
+        } else {
+            div { class: "pointer glide", style: "left: {left}%; top: {rows * ROW}px",
+                svg { width: "16", height: "20", view_box: "0 0 16 20",
+                    path { d: "M1 1 L1 15 L4.8 11.6 L7.4 17.6 L9.8 16.5 L7.2 10.7 L12.4 10.7 Z", fill: "{colour(hue, 55)}", stroke: "white", stroke_width: "1.2" }
+                }
+                span { class: "tag", style: "background: {colour(hue, 45)}", "{name}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn Marquee(corners: (f64, f64, f64, f64), length: f64, hue: u16) -> Element {
+    let (r0, b0, r1, b1) = corners;
     rsx! {
         div {
-            class: "ruler",
-            onclick: move |e| on_seek.call((e.element_coordinates().x / WIDTH * length).clamp(0.0, length)),
-            for n in 0..bars {
-                div { class: "bar", style: "left: {n as f64 / bars as f64 * 100.0}%", "{n + 1}" }
-            }
+            class: "marquee",
+            style: "left: {b0.min(b1) / length * 100.0}%; top: {r0.min(r1) * ROW}px; width: {(b1 - b0).abs() / length * 100.0}%; height: {(r1 - r0).abs() * ROW}px; border-color: {colour(hue, 60)}; background: hsl({hue} 70% 55% / .12)",
         }
     }
 }
@@ -333,7 +512,7 @@ fn Playhead(mirror: Mirror) -> Element {
     let beats = state.position_at((frame() + mirror.clock_offset) as Micros);
     let (bar, beat) = ((beats / BEATS_PER_BAR) as u32 + 1, (beats % BEATS_PER_BAR) as u32 + 1);
     rsx! {
-        div { class: "playhead", style: "left: {beats / state.length_beats * 100.0}%" }
+        div { class: "playhead", style: "left: {beats / state.length_beats * 100.0}%; height: {RULER + ROW * f64::from(TRACKS)}px" }
         div { class: "position", "{bar}.{beat}" }
     }
 }
@@ -346,16 +525,25 @@ h1 { font-size: 1.1rem; font-weight: 600; color: #7d8b98; margin: 0; }
 .people { display: flex; gap: .4rem; margin-left: auto; }
 .person { font-size: .75rem; padding: .15rem .55rem; border-radius: 999px; color: white; }
 .stage { position: relative; width: 800px; padding-bottom: 3.2rem; }
-.ruler { position: relative; height: 24px; background: #181f26; border: 1px solid #26303a; border-bottom: 0; border-radius: 8px 8px 0 0; cursor: pointer; overflow: hidden; }
-.bar { position: absolute; top: 0; bottom: 0; border-left: 1px solid #26303a; padding: 4px 6px; font-size: .7rem; color: #7d8b98; pointer-events: none; }
-.tracks { position: relative; background: #151b21; border: 1px solid #26303a; border-radius: 0 0 8px 8px; overflow: hidden; cursor: crosshair; }
+.ruler { position: relative; height: 24px; background: #181f26; border: 1px solid #26303a; border-bottom: 0; border-radius: 8px 8px 0 0; cursor: text; overflow: hidden; }
+.ruler > * { pointer-events: none; }
+.bar { position: absolute; top: 0; bottom: 0; border-left: 1px solid #26303a; padding: 4px 6px; font-size: .7rem; color: #7d8b98; }
+.tracks { position: relative; background: #151b21; border: 1px solid #26303a; border-radius: 0 0 8px 8px; overflow: hidden; cursor: default; }
+.tracks.razoring { cursor: col-resize; }
 .tracks > * { pointer-events: none; }
 .line { position: absolute; left: 0; right: 0; border-top: 1px solid #222b34; }
 .clip { position: absolute; height: 36px; border-radius: 6px; background: #2d6f8e; border: 1px solid #4b9cc0; box-sizing: border-box; }
 .ghost { position: absolute; height: 36px; border-radius: 6px; border: 2px dashed; box-sizing: border-box; }
-.cursor { position: absolute; width: 2px; height: 44px; }
-.cursor span { position: absolute; top: 0; left: 4px; font-size: .65rem; padding: 1px 5px; border-radius: 4px; color: white; white-space: nowrap; }
-.playhead { position: absolute; top: 0; height: 201px; width: 2px; margin-left: -1px; background: #4fc2ae; pointer-events: none; }
+.marquee { position: absolute; border: 1px dashed; box-sizing: border-box; }
+.glide { transition: left 70ms linear, top 70ms linear; }
+.pointer { position: absolute; width: 0; height: 0; }
+.pointer svg { position: absolute; left: -1px; top: -1px; }
+.pointer .tag { left: 13px; top: 15px; }
+.razor { position: absolute; width: 2px; margin-left: -1px; height: 44px; }
+.razor .tag { left: 5px; top: 2px; }
+.tag { position: absolute; font-size: .65rem; padding: 1px 6px; border-radius: 4px; color: white; white-space: nowrap; }
+.time { position: absolute; top: 0; height: 201px; border-left: 1px solid; border-right: 1px solid; box-sizing: border-box; pointer-events: none; }
+.playhead { position: absolute; top: 0; width: 2px; margin-left: -1px; background: #4fc2ae; pointer-events: none; }
 .position { position: absolute; bottom: 0; left: 0; font: 600 2.2rem ui-monospace, monospace; }
 .controls { display: flex; align-items: center; gap: .6rem; }
 button { font: inherit; padding: .45rem 1rem; border-radius: 6px; border: 1px solid #26303a; background: #181f26; color: inherit; cursor: pointer; }

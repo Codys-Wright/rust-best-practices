@@ -15,7 +15,17 @@ let
 in
 {
   # alsa-lib: MIDI output in examples/daw-lite (midir).
-  packages = [ pkgs.hyperfine pkgs.alsa-lib ];
+  # webkitgtk and friends: the daw-lite desktop app (a Dioxus webview window).
+  packages = [
+    pkgs.hyperfine
+    pkgs.alsa-lib
+    pkgs.webkitgtk_4_1
+    pkgs.gtk3
+    pkgs.libsoup_3
+    pkgs.xdotool
+    pkgs.glib
+    pkgs.glib-networking
+  ];
 
   # Builds go to the dev drive, not the main disk (fleet project-drives rule).
   env.CARGO_TARGET_DIR = "/run/media/Development/scratch/rust-best-practices-target";

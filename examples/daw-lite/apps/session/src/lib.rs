@@ -63,17 +63,36 @@ impl Frame {
     }
 }
 
+/// The tool someone is holding.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum Tool {
+    #[default]
+    Pointer,
+    /// Cuts a clip in two where it's clicked.
+    Razor,
+}
+
 /// What one person is doing right now. Never saved.
+///
+/// Positions are in the timeline's own units, not pixels, so they mean the
+/// same on every screen: *rows* down from the top of the tracks (2.5 is the
+/// middle of the third track) and *beats* along.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Presence {
     pub name: String,
     /// The colour others draw this person in, 0 to 359.
     pub hue: u16,
-    /// Track and beat under their pointer.
-    pub cursor: Option<(u32, f64)>,
-    pub selected: Option<ClipId>,
-    /// A clip being dragged, and where it is right now: track, start beat.
-    pub dragging: Option<(ClipId, u32, f64)>,
+    /// Where their pointer is: rows, beats.
+    pub cursor: Option<(f64, f64)>,
+    pub tool: Tool,
+    /// The clips they have selected.
+    pub selected: Vec<ClipId>,
+    /// While they drag their selection: how far it has moved, in tracks and beats.
+    pub dragging: Option<(i32, f64)>,
+    /// A marquee being drawn: two opposite corners, each rows and beats.
+    pub marquee: Option<((f64, f64), (f64, f64))>,
+    /// A span of time they have selected: from and to, in beats.
+    pub time_selection: Option<(f64, f64)>,
 }
 
 pub struct Session {
@@ -105,6 +124,11 @@ impl Session {
         self.doc.execute(action).map(Frame::Doc)
     }
 
+    /// Run several actions as one step: one change to send, one undo.
+    pub fn execute_all(&mut self, actions: &[TimelineAction]) -> Result<Frame, TimelineError> {
+        self.doc.execute_all(actions).map(Frame::Doc)
+    }
+
     /// Take back our last action.
     pub fn undo(&mut self) -> Option<Frame> {
         self.doc.undo().map(Frame::Doc)
@@ -132,6 +156,16 @@ impl Session {
         let before = self.mine.clone();
         change(&mut self.mine);
         (self.mine != before).then(|| self.presence_frame())
+    }
+
+    /// Change our presence without sending anything. Returns whether it
+    /// changed. Pointer positions change far more often than they're worth
+    /// sending, so the caller sends [`presence_frame`](Self::presence_frame)
+    /// at its own steady rate.
+    pub fn change_presence(&mut self, change: impl FnOnce(&mut Presence)) -> bool {
+        let before = self.mine.clone();
+        change(&mut self.mine);
+        self.mine != before
     }
 
     /// Our presence as it is, to send now and then so newcomers see us and
@@ -219,13 +253,15 @@ mod tests {
     #[test]
     fn presence_travels_and_never_touches_the_document() {
         let (mut cody, mut carter) = (Session::new(1, "Cody"), Session::new(2, "Carter"));
-        let frame = cody.update_presence(|p| p.dragging = Some((ClipId(1), 3, 12.0))).expect("it changed");
-        assert!(cody.update_presence(|p| p.dragging = Some((ClipId(1), 3, 12.0))).is_none(), "no change, no frame");
+        let frame = cody.update_presence(|p| (p.selected, p.dragging) = (vec![ClipId(1)], Some((3, 12.0)))).expect("it changed");
+        assert!(cody.update_presence(|p| p.dragging = Some((3, 12.0))).is_none(), "no change, no frame");
+        assert!(!cody.change_presence(|p| p.tool = Tool::Pointer) && cody.change_presence(|p| p.tool = Tool::Razor));
         deliver(&mut carter, [frame]);
 
         let others = carter.others();
         assert_eq!(others.len(), 1);
-        assert_eq!((others[0].0, others[0].1.name.as_str(), others[0].1.dragging), (1, "Cody", Some((ClipId(1), 3, 12.0))));
+        assert_eq!((others[0].0, others[0].1.name.as_str(), others[0].1.dragging), (1, "Cody", Some((3, 12.0))));
+        assert_eq!(others[0].1.selected, [ClipId(1)]);
         assert!(carter.timeline().clips().is_empty());
         assert!(cody.others().is_empty(), "we don't list ourselves");
     }
