@@ -25,6 +25,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 
 **State: partly**
 
+- **Since the walk** (`rw/engine-faults`, `a7fbaef6`): the transport bar's presses are a value (`apps/studio/src/presses.rs`): **Forward is wired** (the next section, after the last the song's end; it did nothing) and Back is old Studio's (this section's start, within a second the one before; it went to 0). Ported: `every_transport_press_runs_an_action` (`studio --lib presses`, with three rule tests: 4 pass on voyager).
+
 - Evidence:
   - `features/project/transport/transport`: per-action and refusal tests in the contract (`play_is_refused_while_playing`, `seek_is_refused_off_the_timeline`, `a_tempo_outside_the_range_is_refused`, `a_loop_range_too_short_or_off_the_timeline_is_refused`, `looping_on_is_refused_without_a_range`, `stop_returns_or_stays`) (ran on voyager: 28 passed).
   - `features/project/transport/transport-engine` `tests/process.rs`: `a_loop_jumps_back_on_the_frame_it_reaches_the_end` (loop 0.25 to 0.5 s, 512-frame block, jump on the exact frame), `a_short_loop_jumps_back_as_often_as_it_must`, `processing_allocates_nothing_while_the_transport_is_driven` (ran on voyager: 16 passed).
@@ -101,6 +103,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 ### 5. `project/mixer` (+ fx-view)
 
 **State: partly**
+
+- **Since the walk** (`rw/engine-faults`, `e81f10e9`): **sidechain keys in the solo rule** (old `with_keys`, ported to `mixer`'s `solo.rs`): a track keying a passing track is Feed, so soloing a kick mic keeps the gate its trigger keys. `old_render_graph.rs: a_key_feeds_what_it_keys` moves from ignored to passing; new through the engine: `effects.rs: soloing_a_gated_track_keeps_the_key_that_opens_it`.
 
 - Evidence:
   - `features/project/mixer/mixer` `src/tests.rs`: `the_pan_law_is_a_zero_db_balance`, `every_mode_is_exact_at_the_ends_and_the_centre`, `the_default_matrix_is_the_old_balance` (the pan law pinned: old Studio's balance law, REPORT "the sampler's pan law is right"), solo rules, `a_meter_holds_and_falls`, refusals (`volume_and_pan_are_refused_out_of_range_or_for_a_missing_track`) (ran on voyager: 35 passed).
@@ -449,6 +453,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 
 **State: partly**
 
+- **Since the walk** (`rw/engine-faults`, `909974d0`, `ab2a58c8`): **renders and listens host their own plug-in instances**: the mixdown's copy shares the live engine's host and loads each copy with the live instance's state (`Mix::plugin_states`, `Engine::load_plugin_states`), so a render hears what playback hears and the live plug-ins play on untouched. `old_pdc.rs: an_offline_render_runs_copies_and_leaves_the_live_plugins_alone` and `old_parallel.rs: a_realtime_render_is_the_offline_render_sample_for_sample` pass (were failing); new `render_copies.rs: a_render_hears_a_value_set_on_the_live_plug_in_itself_and_leaves_it_alone` (fails with the state load taken out). `render_samples` now sets its job's size: `render-engine` `tests/files.rs: rendering_samples_reports_its_progress_out_of_its_size`. Ran on voyager.
+
 - Evidence:
   - `features/project/render/render`: 38 passed. `render-fake`: 5 passed.
   - `render-engine` `tests/files.rs` (7 passed): `stems_of_each_region_are_named_as_asked_and_sum_to_the_master`, `a_region_render_is_that_span_of_the_whole_song_render`, `a_render_stopped_part_way_leaves_no_file_and_one_left_to_run_finishes_its_job`, `a_listen_is_kept_until_the_song_changes_and_the_same_render_twice_nulls`, `a_piece_s_hits_say_each_mic_s_offset_and_its_alignment_puts_it_right`. Also `conformance.rs` 4 and 3 unit tests, among them `a_minus_23_dbfs_1_khz_sine_is_minus_23_lufs`.
@@ -495,6 +501,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 ### 25. `engine/graph`
 
 **State: partly**
+
+- **Since the walk** (`rw/engine-faults`, `4b57b607`): **a plug-in that panics while its node is made** is `Unmade::Panicked`, put in the graph as the typed unavailable pass-through, reported, and the change goes through whole (`effects::make_caught`): `old_render.rs: render_survives_poisoned_plugin_instances` passes (its first assertion corrected: it expected the panic out of the edit; quoted in its docs). With step 1, the graph's three failing tests pass: studio-engine 243 passed, 0 failed on voyager.
 
 - Evidence:
   - `features/engine/graph/graph`: 12 passed.
@@ -1359,6 +1367,8 @@ None of these rows is covered by an owner's "not carried" or "rebuilt new" sente
 ### 78. `session/sync`
 
 **State: partly**
+
+- **Since the walk** (`rw/engine-faults`, `28fc5771`, `f671a004`): **a shallow copy seeds a newcomer**: `LoroProject::updates_since` sends its shallow snapshot to a copy that hasn't reached its fold (as old Studio did); `project-document` `old_live_doc.rs: a_shallow_host_seeds_a_joiner_and_takes_its_edits` and `old_session_sync.rs: a_shallow_song_seeds_a_live_doc_of_its_lineage` pass (were failing). **No two people share a colour**: `Session::hue_of` by place among the people here, a golden angle apart (was the id modulo 360; 1 and 361 the same, 1, 2, 3 a degree apart); `session` `hue_tests` (2).
 
 - Evidence:
   - `features/session/sync/{sync,sync-conformance,sync-fake,session-link}`, `features/session/session/{session,session-host}`, `features/project/document/project-document`. Ran on voyager: sync 4, sync-fake 1 + conformance 6, session-link 2, session 16, session-host 9, project-document `tests/collaboration.rs` 12 + `tests/sync.rs` 6 + `tests/conformance.rs` 6, all passed.
