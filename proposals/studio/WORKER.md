@@ -16,6 +16,12 @@ Look at `features/project/mixer/mixer`, `features/project/routing/routing`, `fea
 
 Wiring a contract into `project` (so its actions are stored and undone) touches files other workers also touch. Do it last, in its own commit, as small as it can be.
 
+## Changing a contract (the owner, 2026-12-01)
+The contracts began as what old Studio's model was. That is a starting point, not a rule: **you may change a contract when it makes the API easier to work with and more sensible.** When you do: change it in the contract (never work around it in an implementation), keep one owner per contract at a time (if the contract is not in your brief's folders, write the change you want in your report instead of making it), keep old saved data loading through a tested mapping, update the three places below, and say in your report what changed and why it is better. Don't change a contract for taste alone.
+
+## On the Macs (airlock, voyager)
+Everything goes on the dev drive, never the internal disk or the home folder: airlock `/Volumes/build-disk/development`, voyager `/Volumes/dev-drive` (voyager is the owner's laptop: it may sleep and its main disk is nearly full; commit and push often; never touch the working trees under `/Volumes/dev-drive/<repo>`). Clone the rewrite fresh into `<dev drive>/wt/studio-rw-<task>` (single branch `rewrite`; the branch shares no history with `main`), and the guide's branch `studio-rewrite` beside it for this page and the plan. Old Studio, read-only, is a detached worktree at `<dev drive>/wt/studio-parity-6985ad98f` (make it from the local Studio checkout with `git worktree add --detach` if it isn't there; never edit or build in it). If `direnv` isn't installed, use `devenv shell -- <cmd>`. `rustc --version` must be 1.99.1. The reference renders exist only on thebattleship: `just reference` is not yours to run.
+
 ## Three places every new piece of document state must reach
 A contract whose state belongs to the project is not finished until it is in all three; each has a test that fails until it is:
 1. **Storage**: `features/project/document/loro-project` (both holders, `project-document` and `session-history`, get it from there), with `project`'s action type wrapping the contract's actions, and `project-conformance` exercising them.
