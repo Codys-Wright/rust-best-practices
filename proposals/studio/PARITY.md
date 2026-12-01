@@ -81,9 +81,10 @@ Still open:
    of the old gate's 4 tests, and no launcher (attach or spawn, `--reopen`, the
    engine registry) ([rows 81](parity/walk.md#row-81),
    [90](parity/walk.md#row-90)).
-7. **Sync isn't held to its old tests**: `live-doc` 0 of 15 and
-   `session-sync` 0 of 28 by name; no frame-size limit, relay lineage check
-   or presence-rate test ([row 78](parity/walk.md#row-78)).
+7. **Sync's old tests are ported, and found a fault**: `live-doc` (15) and
+   `session-sync` (28): 23 pass, 2 fail, 18 ignored as not built (a seed
+   over 8 MiB in parts, the presence throttle, the lineage check, crop). The
+   fault: a shallow copy can't seed a newcomer ([row 78](parity/walk.md#row-78)).
 8. **What one window shows the other can't share**: 20 `timeline.*` and
    `arrangement.*` actions (selection, time selection, razor, zoom, snap, edit
    cursor) are "not served: a window" ([row 19](parity/walk.md#row-19)).
