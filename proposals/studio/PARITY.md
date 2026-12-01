@@ -18,7 +18,7 @@ detail is in [`parity/walk.md`](parity/walk.md) (anchor `#row-N`).
 | not carried | 3 | 59 `instruments/keys`, 60 `instruments/drums`, 61 `instruments/fretted` |
 | **all** | **94** | |
 
-Gate items walked: G1 partly, G4 partly, G6 done (GitHub `main` still at
+Gate items walked: G1 partly, G4 done (2026-12-01, `076c82465`), G6 done (GitHub `main` still at
 `1dcad370e`, checked 2026-12-01; redo at the swap). G0: 4 of 94.
 
 **Why so few are done.** Most rows are built and tested in the new place, but
@@ -50,7 +50,7 @@ Still open:
 
 ### The ten gaps that matter most for "open a real project, play it, two windows edit together"
 
-1. **G4 is one run, waiting on Linux** (`rw/two-processes`): two real
+1. **G4 is one run and passes on Linux and macOS** (`rw/two-processes`, merged at `076c82465`): two real
    `studio` processes on the R1 fixture. The host plays through the null
    device (the playhead advances, sound leaves the device); a second
    started on the same folder joins it through the launcher; a fader and an
@@ -341,7 +341,7 @@ From ORCHESTRATION.md's "The swap". Item 3's "CI is green" reads **"the same che
 | G1 | Golden lists exist before screens and actions are rebuilt | the old engine prints its action list once (`run {id:"SESSION_ACTIONS"}` or MCP `actions` + `describe`) and the 39 MCP tool names and schemas; both committed; rows 83, 91 check against them ([p §2b](parity/project.md#controlactions-to-add-and-apps), [s §2.2](parity/screens.md#22-control)) | an old build in a separate checkout | **partly** ([walk](parity/walk.md#g1)): the lists are committed (`reference/6985ad98f/actions.json`, `mcp-tools.json`, `studio-actions.json`) and `actions/tests/coverage.rs` checks against them (2 passed on voyager); schemas aren't checked, the app's described MCP schemas and 26 Appendix B ids never captured |
 | G2 | Reference renders of the agreed projects match the old engine | **R1** six fixture sessions (arrangements, chart-repeats, drum-kit, markers-only, multitrack-click, same-name) + `Waltz.RPP`, generated media: whole-song MIX_RENDER sample-aligned null ≤ −120 dBFS and integrated LUFS within 0.01 LU (relaxing to −100 dBFS for summing order is decided once and written here). **R2** drum-kit with its fx chain at 64, 128, 1024 frames, render-ahead on and off: every render nulls against the others. **R3** Unbreakable (thebattleship only, skipped visibly elsewhere): whole song and `MIX_RENDER {from:"IN", to:"OUT end"}`; LUFS within 0.1 LU, true peak within 0.2 dB, per-track post-fader null ≤ −90 dBFS without third-party plug-ins, master correlation ≥ 0.999; free-running plug-ins compared by loudness only, by name. **R4** `template.rpp`: RPP → open → save byte-identical (no render). ([p §3](parity/project.md#proposed-reference-set-for-the-whole-engine-render)) | the set agreed (table 4 #10); old renders made | not started |
 | G3 | On `rewrite`: layout, clippy, tests | locally on `rewrite`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` for every target, every test, `cargo xtask layout` (step 0's `just ci`) | | passes at step 0 (`4a4a2c4`); re-run at the swap |
-| G4 | The app starts, opens a real project, plays, two windows edit together, automated | one automated run: start the engine and `studio`, open a fixture session (R1), play, check the playhead advances and audio leaves the null device; open a second window, edit in one, see it in the other | | **partly** ([walk](parity/walk.md#g4)): one run built (`rw/two-processes`): `studio/tests/two_processes.rs: two_studio_processes_open_r1_play_it_edit_together_and_close_cleanly` (two `studio` processes on R1: plays through the null device, playhead and device asserted, the second joins by the launcher, edits seen both ways, both exit cleanly) passes on voyager; done once it passes on Linux at the merge |
+| G4 | The app starts, opens a real project, plays, two windows edit together, automated | one automated run: start the engine and `studio`, open a fixture session (R1), play, check the playhead advances and audio leaves the null device; open a second window, edit in one, see it in the other | | **done** ([walk](parity/walk.md#g4)): one run built (`rw/two-processes`): `studio/tests/two_processes.rs: two_studio_processes_open_r1_play_it_edit_together_and_close_cleanly` (two `studio` processes on R1: plays through the null device, playhead and device asserted, the second joins by the launcher, edits seen both ways, both exit cleanly) passes on macOS (the worker) and on Linux (the orchestrator, four runs of four at the merge, `rewrite` `076c82465`). **done** |
 | G5 | The old main is safe | tag `legacy-<date>` and branch `legacy` at the old main's commit, pushed, confirmed with `git ls-remote` | | not started |
 | G6 | What landed on old `main` after `6985ad98f` is in this list | `git log 6985ad98f..origin/main` (GitHub `main` was at `1dcad37` tonight) read; each new behaviour is a row here or in table 2 | | **done** ([walk](parity/walk.md#g6)): `6985ad98f..1dcad370e` is one CI-generator commit (table 2's row); GitHub `main` checked with `git ls-remote` on 2026-12-01: still `1dcad370e`. Redo at the swap |
 
