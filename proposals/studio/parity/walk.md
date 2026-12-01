@@ -1347,3 +1347,317 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). The t
 - Missing: everything in the check: viz 267, pane 12, bevy_pbr 4, ignition 37, the 68 `IGNITION_*` ids, receiving Art-Net/sACN only, and beams' render-side 31 tests (row 70).
 
 Tally: done 2, partly 17, not started 2, not carried 3, rebuilt new 0
+
+## Rows 78 to 94 (session, control, ui, apps), and G1, G4, G6
+
+Walked on voyager against the rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`), old Studio at `6985ad98f` (and `b79cf3475^`). Every "ran on voyager" below is `direnv exec . cargo test -p <crates>` in the rewrite on 2026-12-01, cargo 1.99.1, all green. "0/N by name" means: of the N `#[test]` function names in the old crate, none has a function of the same name anywhere in the rewrite's `features/` or `apps/` (`git grep` on the old side, `rg "fn <name>\b"` on the new). A renamed port would show as missing in that count, so I read the new tests too; where a new test covers the same behaviour under another name I say so.
+
+None of these rows is covered by an owner's "not carried" or "rebuilt new" sentence in REPORT.md, except possibly row 89 (see there). The `not carried` verdicts inside `reference/6985ad98f/coverage.tsv` are the coverage worker's judgments, not the owner's word, so they don't make a row "not carried" here.
+
+<a id="row-78"></a>
+
+### 78. `session/sync`
+
+**State: partly**
+
+- Evidence:
+  - `features/session/sync/{sync,sync-conformance,sync-fake,session-link}`, `features/session/session/{session,session-host}`, `features/project/document/project-document`. Ran on voyager: sync 4, sync-fake 1 + conformance 6, session-link 2, session 16, session-host 9, project-document `tests/collaboration.rs` 12 + `tests/sync.rs` 6 + `tests/conformance.rs` 6, all passed.
+  - The guide's convergence test exists at the check's size: `project-document/tests/collaboration.rs: a_hundred_copies_converge_over_a_lossy_network` (100 copies, 600 edits, one message in five lost, ring repair until a round brings nothing new). The contract-level `sync-conformance: many_copies_converge_over_a_lossy_network` is smaller (40 copies, 240 edits, 20 % loss).
+  - The same behaviours under new names: `undo_takes_back_your_own_step_and_leaves_theirs` (old `undo_takes_back_my_extension_edit_and_not_yours`), `a_newcomer_gets_everything_from_nothing` and `updates_since_sends_what_is_missing_then_nothing` (seeding and reconnect), `locking_holds_both_ways_and_unlocking_hands_them_over` (hold), `session-host: locked_nothing_goes_out_and_what_arrives_waits_then_unlocking_hands_both_over`.
+  - ACTION-SERVED.md lines 413-424: `session.join/leave/set_presence/follow/set_role/rename/set_together`, `sync.lock/unlock`, `connection.share/connect/disconnect` all served by the engine. coverage.tsv: every SESSION_TOGETHER_* covered.
+- Missing:
+  - The named old tests aren't there: `live-doc` 0/15 by name (e.g. `a_seed_over_a_frame_comes_in_pieces_and_imports_whole`, `a_replica_that_edited_while_away_sends_it_on_reconnect`, `presence_goes_both_ways_and_a_peer_reads_the_hosts_clock`), `session-sync` 0/28 by name (relay, hold, drift, align: e.g. `a_relay_keeps_both_in_step_and_holds_while_locked`, `a_hosted_set_holds_both_ways_while_locked`). Port them or map each to its new test in a table.
+  - Frame limits: no test that a seed larger than one frame goes in parts and imports whole (old MAX_FRAME 16 MiB; relay FRAME 8 MiB). `session-link/src/frame.rs` has only a round trip and a garbage-drop test.
+  - Relay same-lineage check: no test that a document of another lineage is refused.
+  - Presence timing: no test of pointer ≤ 30 Hz, state every 150 ms, 100 ms interpolation (old `the_throttle_…`, `a_state_change_inside_the_throttle_goes_out_on_flush`).
+  - Set host: a document per song plus one presence, `session_id` UUIDv5 under ns `6a1f0c3e-…`; old `engine-core set/tests: a_hosted_set_is_joined_through_the_project_file_with_one_bridge_a_song` not ported.
+  - SESSION_TOGETHER's read is covered "once get_session carries carrier::ConnectionStatus and sync's Hold.locked" (coverage.tsv): that read is proposed, not served.
+- A test would close: the frame-size item (a 20 MiB seed through `session-link`, arrives whole) and the lineage item.
+
+<a id="row-79"></a>
+
+### 79. `session/transport-link`
+
+**State: partly**
+
+- Evidence:
+  - `features/session/transport-link/transport-sync`: `tests/sim.rs` 5 (`on_a_lan_a_fast_follower_is_held_within_a_few_samples`, `across_the_internet_it_stays_under_a_millisecond_without_jumps`, `the_offset_is_found_through_asymmetric_jitter`, `a_leader_that_stops_stops_the_follower`, `a_snapshot_is_never_read_torn`; same parameters: clock 7.3 s ahead, 0.8 ms callback jitter, `Lcg(7)`), `src/gate.rs` 3. Ran on voyager: 3 + 5 passed. This is the sim ported once (no second copy).
+  - MIDI clock, SPP, MTC, LTC: `midi-sync` 12 (`midi_clock_locks_within_one_beat_at_its_tempo`, `a_song_position_and_continue_play_on_from_there`, `mtc_led_is_followed_to_its_frame_and_locked`, …), `timecode` 11 (`ltc_decodes_a_synthesised_biphase_stream_at_every_rate`, `mtc_quarter_frames_spell_a_frame_two_frames_late`, `artnet_timecode_round_trips_and_rejects_other_packets`, …), `transport-link` 8. Ran on voyager: 12, 11, 8 passed.
+  - ACTION-SERVED.md lines 425-429: `transport_link.follow_clock/lead_clock/free_clock/set_clock_offset/set_frame_rate` served.
+- Missing:
+  - Old `session/tests/session/follow.rs` (5) and `lead.rs` (3) not ported: 0 by name (`a_follower_on_another_clock_tracks_the_playhead_within_a_millisecond`, `a_stale_message_never_moves_the_playhead_back`, `a_small_correction_slews_and_a_seek_jumps`, `a_schedule_answers_a_buffer_and_a_locate`, `a_follower_draws_where_the_leader_plays`, `a_leader_on_its_nodes_presence_is_followed`, …).
+  - Old TransportSync 3 (standalone `transport_sync`) not ported.
+  - The network leader (port 4142, `FTS_DAW_LEAD_PORT`, `FTS_DAW_LEAD_LAN`, publishing `lead/play`): nothing in the rewrite names it; no test.
+  - Ableton Link: none (it wasn't on the old engine path either; needs a "not carried" from the owner or a row).
+- A test would close: the "stale message never moves the playhead back" case, against `transport-sync`'s follower.
+
+<a id="row-80"></a>
+
+### 80. `session/rooms`
+
+**State: partly**
+
+- Evidence:
+  - `features/session/rooms/{room,room-files,room-conformance,room-fake}`. Ran on voyager: room 8, room-files 7 (its own 3 and the 4 of `room-conformance`: `a_room_is_made_led_loaded_and_left_by_the_rule`, `a_guest_coming_again_is_one_more_visit`, `a_refused_action_changes_nothing`, `what_was_kept_is_there_when_opened_again`), all passed.
+  - Two engines: `apps/studio-engine/tests/rooms.rs` (`a_person_joining_one_engine_is_seen_by_the_other_and_leaving_drops_everyone`, `a_room_made_led_and_loaded_by_name_is_a_file_in_the_rooms_folder`, `only_this_machine_is_reached_and_the_lock_keeps_its_rule`). Not run by me (studio-engine is a long build here).
+  - ACTION-SERVED.md lines 598-602: `room.create_room/lead_room/stop_leading_room/load_into_room/guest_came` served; `read.get_rooms` served (683). coverage.tsv: ROOM, ROOMS, ROOM_CREATE/JOIN/LEAD/LEAVE/LOAD covered.
+- Missing:
+  - Old `room` 23 tests: 0/23 by name (`the_leader_admits_only_who_presents_the_rooms_pass`, `a_guest_follows_edits_nothing_and_is_known_again`, `a_pass_is_never_printed`, `a_room_file_from_before_passes_still_reads`, `a_link_to_no_room_is_refused`, …). Some are covered under new names (`a_guest_who_comes_back_is_the_same_one`); the rest need a port or a mapping.
+  - No test that a guest's edit is refused (leader-only writes, guests follow).
+  - The join links (`https://fasttrackstudio.app/join/<room>`, `fasttrackstudio://join/<room>`) and `Studio --join <link>`: no test (only `ids_and_links` on the room id).
+  - Old daw-extension `tests/room` 2 (two real engines over MCP, run on every PR): the rewrite's `rooms.rs` is two engines in one process over the session, not over MCP, and is not in a PR gate.
+  - Needs: the carrier decision (iroh vox vs gossip), PARITY "Needs" column: still open.
+
+<a id="row-81"></a>
+
+### 81. `session/carriers`
+
+**State: partly**
+
+- Evidence:
+  - `features/session/carriers/{carrier,carrier-conformance,carrier-fake,loopback-carrier}`. Ran on voyager: carrier 8 (`only_this_machine_is_reached`, `an_invite_never_shows_its_pass`, …), carrier-fake 1 + `tests/conformance.rs` 5 + `tests/session.rs` 1 (`ten_devices_converge_over_a_network_that_loses_a_fifth`), loopback-carrier `tests/conformance.rs` 6 (`the_relay_listens_on_loopback_only` and the 5 conformance promises), all passed.
+- Missing:
+  - Old `gate` 4 not ported: 0 by name (`a_websocket_without_the_engines_token_is_refused`, `an_iroh_peer_the_engine_does_not_admit_is_refused`, `the_token_is_minted_once_and_readable_by_this_user_only`, `the_window_with_the_engines_token_is_served`).
+  - No token at all: `<config>/fts/engine-token`, `FTS_ENGINE_TOKEN`, bearer header or `vox.bearer.<token>` subprotocol, 401 without; none in the rewrite.
+  - No Unix-socket control carrier (`engine-<pid>.sock`, 0600), no `ws://ADDR/vox` carrier, no iroh carrier with `engine-peers.json` admission. The only real carrier is the loopback relay.
+
+<a id="row-82"></a>
+
+### 82. `session/telemetry` (+ CPU meter, SESSION_PERF)
+
+**State: partly**
+
+- Evidence:
+  - `features/session/telemetry/{telemetry,performance-meter,engine-readings}`. Ran on voyager: telemetry 1 (`every_metric_name_is_unique_and_says_its_kind`: the one list of metric names, with its test), performance-meter 4 (`the_meter_sorts_heaviest_first_…`, `a_dropout_is_a_gap_or_an_xrun`, …), engine-readings 2 (`the_health_is_of_the_blocks_since_the_last_reading`, …), all passed.
+  - `apps/studio-engine/tests/readings.rs` (`the_meter_reads_the_graph_and_each_track_from_the_blocks_played`, `the_audio_health_is_of_the_blocks_since_it_was_last_asked`): not run by me.
+  - coverage.tsv: SESSION_PERF → `read.get_performance`, SESSION_AUDIO → `read.get_audio_health`, both marked "proposed read"; ACTION-SERVED.md line 686 serves `read.get_performance`.
+- Missing:
+  - Old `studio-otel` 9: 0/9 by name (`a_release_posts_to_its_baked_collector_with_the_token`, `the_environment_wins_over_the_shipped_collector`, `the_token_never_reaches_a_log_line`, `a_panic_is_exported_as_a_crash_span_before_the_process_goes`, …). The baked `STUDIO_OTLP_ENDPOINT` + token path has no test.
+  - Old `telemetry` 6, `perf_meter` 3, `audio_health` 3: not ported by name.
+  - The metric list renames everything (`monotonic_counter.engine_starts`, `gauge.processor_load_percent`, …); old names `studio.action.duration`, `studio.action.calls`, `studio.render_worker.restarts`, `session.audio.sources`, `session.audio.source_bytes` are not in it and there's no old→new table. Dashboards on the old names break silently.
+  - `keep=true` tail sampling, the crash span, PERF_RECENT (512-span ring): no test.
+  - REPORT "Waiting on you": the OTLP port (4318 taken on thebattleship) is undecided.
+- A test would close: an old→new metric-name table checked by `every_metric_name_is_unique_and_says_its_kind`'s list.
+
+<a id="row-83"></a>
+
+### 83. `control/actions` (+ studio-mcp, batch ops)
+
+**State: partly**
+
+- Evidence:
+  - `features/control/actions/{actions,action-call}`, `features/control/changes/*`. Ran on voyager: actions 18 unit (`every_action_has_one_name_and_every_bare_name_one_contract`, `bad_arguments_are_refused_naming_the_action_and_why`, `each_action_says_what_permission_it_needs`, `a_batch_is_document_edits_one_to_sixty_four_and_reads_as_sent`, …) + `tests/coverage.rs` 2 (`every_old_action_and_tool_has_one_row_and_every_covering_action_exists`, `the_coverage_table_is_up_to_date`), action-call 5, changes 3, all passed.
+  - The golden check exists: `tests/coverage.rs` reads `reference/6985ad98f/actions.json` (290), `mcp-tools.json` (5 + 39), `studio-actions.json` (41). ACTION-COVERAGE.md: 342 of 375 covered, 5 missing (STUDIO_ORG_CREATE/MEMBERS/INVITE/JOIN/REMOVE), 28 not carried.
+  - `apps/engine/tests/engine.rs`: `its_actions_are_tools_over_mcp`, `every_kind_of_action_is_a_tool_over_mcp`, `an_unknown_action_is_refused_by_name_and_a_refusal_names_its_contract`. Ran on voyager: 7 passed.
+- Missing:
+  - `the_list_registers_cleanly` with `validate()` and `probe_hostile_args()`: no port; no test runs every action with hostile arguments (`bad_arguments_are_refused_…` checks a few).
+  - The check reads "ids ⊇ the golden list": the rewrite renamed every id (`TRACK_SET` → `track.*`), so the check is met only through `coverage.tsv`'s hand judgments, not by name. That reading needs the owner's yes.
+  - The 28 "not carried" verdicts (ENGINE_EXT_*, STUDIO_NAVIGATE, STUDIO_HOME, 5 studio-mcp tools, …) are the coverage worker's, not the owner's.
+  - The 5 STUDIO_ORG_* actions: missing (account contract; auth-client has no requests for 4 of them).
+  - studio-mcp: there is no `studio-mcp` in the rewrite (no crate, no binary); its 60 tests (bridge 10, script 17, agent 5, live 1, unit 27) aren't ported; the JS `script` tool, paging (24,000 budget), jobs after 20 s, the socket search order: none.
+  - No test fails on a renamed or removed MCP tool *parameter*: `coverage.rs` checks names, not the schemas in `mcp-tools.json`.
+  - `just test-fixtures`: no such recipe in the rewrite's `justfile`.
+
+<a id="row-84"></a>
+
+### 84. `control/key-bindings` (+ REAPER key profiles, action-id table)
+
+**State: partly**
+
+- Evidence:
+  - `features/control/key-bindings/key-profiles`: 64 `.styx` profile files (Ableton, FTS, Logic, Pro Tools, REAPER, overlays, workflows; old `reaper-input/config/config/` held 62 plus the schema and `input.styx`). Ran on voyager: key-profiles 4 (`every_embedded_profile_loads_with_bindings`, `the_default_profiles_transport_and_edit_keys`, …), key-bindings 8 (`keys_read_and_write_old_studios_notation`, `binding_is_refused_with_no_keys_or_an_action_nobody_has`, …), all passed.
+  - The REAPER id table, partly: `apps/studio/src/keys.rs: reaper()` maps 40044/40042/40161/40838/40837 (transport), 40029/40030 (undo/redo), 40006/40697 (delete), 1011/1012 (zoom), 40454-40463 (screensets).
+  - ACTION-SERVED.md lines 430-434: `key_bindings.*` served.
+- Missing:
+  - The 92 default bindings of old `keymap.styx` (normal 17, insert 1, visual 3, editor 71): removed with `architect-input` (REPORT, "Removed with `architect-input`: the vim-mode default keymap and mouse-wheel bindings"). That is the orchestrator's note, not an owner decision: needs his "not carried" or a port.
+  - No test that the 537 profile bindings each resolve to the same Studio action as before; old `action_of` (daw-view-kit `keys.rs`) has about a dozen ids served in `keys.rs`, the rest return `None`.
+  - No test that an unknown id stays `Unbound` and is logged.
+  - The user file's place per OS (`~/Library/Application Support/FastTrackStudio/keymap.styx`, `$XDG_CONFIG_HOME/fasttrackstudio/keymap.styx`) and `$FTS_INPUT_PROFILE`: not in the rewrite.
+  - Old keybinds 2 tests: not ported by name.
+- A test would close: a table test over every binding in the five profiles: the old `action_of`/keybinds resolution (dumped once from `6985ad98f`) against the new.
+
+<a id="row-85"></a>
+
+### 85. `control/control-surfaces` (+ Kontrol)
+
+**State: partly**
+
+- Evidence:
+  - `features/control/control-surfaces/mackie-control` is the old `control-surfaces` crate moved (same files, `config/xtouch.zones.styx` unchanged, `bin/zon2styx`), with codec tests added: `mcu.rs` `fader_roundtrip`, `fader_touch`, `vpot_sign_magnitude`, `buttons_decode_and_leds_roundtrip`, `lcd_layout`, `strip_colors`, `pan_ring`, `a_strips_levels_become_its_meter_value`; `zones.rs` `builtin_zones_compile`, `converted_csi_official_zones_compile`, `modifier_bindings_and_fallback`, …; `taper.rs`, `shadow.rs`, `navigator.rs`. Ran on voyager: mackie-control 24, surface-host 1 + `tests/mackie.rs` 7 (`moving_fader_1_sets_the_volume_of_the_track_banked_there`, `a_volume_changed_elsewhere_moves_the_motor_fader_once`, …), control-surface 10, all passed.
+  - ACTION-SERVED.md lines 435-440: `control_surface.*` served.
+- Missing:
+  - "The zone file parses to the same bindings": `builtin_zones_compile` spot-checks two bindings; nothing compares every (zone, widget, modifier) → action with what the old parser gave.
+  - Codec coverage is by message family (fader, touch, V-Pot, buttons/LEDs, LCD, colour); no test enumerates every message in Appendix C §6.
+  - `FTS_CSI_ZONES` override: no test.
+  - Kontrol (named in the row): nothing found in the rewrite.
+- A test would close: dump every binding of `xtouch.zones.styx` from the old parser at `6985ad98f` into a fixture, compare with `ZoneSet::builtin()`.
+
+<a id="row-86"></a>
+
+### 86. `control/extensions`
+
+**State: partly**
+
+- Evidence:
+  - Permissions over the action surface exist: `actions/src/tests.rs: each_action_says_what_permission_it_needs`, `session/src/tests.rs: what_each_role_may_do` (ran on voyager: actions 18, session 16 passed).
+- Missing:
+  - No out-of-process extension surface: nothing in the rewrite speaks `fts.session` (DAW_READ/WRITE/STRUCTURE) to a third-party process, and no grants per extension.
+  - ENGINE_EXT_DEV/_END/_LIST/_USE are "not carried: the old engine's out-of-process extensions" in `coverage.tsv`: the coverage worker's judgment. If the owner agrees, this row becomes "not carried"; until then, nothing of the `daw.edit` algorithm providers over a process boundary exists.
+  - No test of a grant refusing a DAW_WRITE from an extension without one.
+
+<a id="row-87"></a>
+
+### 87. `ui/kit`
+
+**State: partly**
+
+- Evidence:
+  - `features/ui/kit/theme`: old `daw-theme`'s tests 29/29 by name (`unknown_tokens_and_pages_fail_and_missing_ones_fall_back`, `a_repo_installs_pinned_to_its_commit`, `a_change_an_addition_and_a_removal_are_each_seen_once`, …). Ran on voyager: theme 46 + `tests/packs.rs` 1 passed.
+  - Other kit crates with tests: `dock` 20, `timeline-editing` 98, `face` 5, `dock-model` 2, `fts-audio-ui` 3 (counted, not run by me).
+- Missing:
+  - `daw-view-kit` 28: 0/28 by name (`no_control_bypasses_the_action_list`, `every_surface_takes_each_ask_once`, `a_pack_loads_and_reloads_when_its_file_changes`, the frame-cost ones, the plan-patching ones). Say which subjects survive; port those.
+  - `daw-view-tools` 8: 0/8 (`every_shot_renders_and_renders_the_same_bytes_twice`, `a_window_brings_its_actions_and_they_fall_disabled_when_it_goes`, …). The showcase tooling may replace some; not mapped.
+  - `fts-audio-ui` (b79^) 118: 0/118 by name; the crate has 3 new tests.
+  - `preset-browser` (b79^) 41: 0/41; `features/engine/plugin-hosting/preset-browser` has no tests.
+  - No "what it draws" test per widget state.
+  - Frame-cost bench baseline in PERF.md (screens §2.1): not checked.
+
+<a id="row-88"></a>
+
+### 88. `ui/navigator`
+
+**State: partly**
+
+- Evidence:
+  - The song progress bar lives in `features/project/transport/progress-view-model` (no `features/ui/navigator`). Tap to seek as pure functions: `seek_to_section`, `seek_to_bar`, tested by `a_tap_on_a_section_seeks_to_its_start`, `a_tap_on_a_bar_seeks_to_where_it_starts`. Ran on voyager: 22 passed. Wired in `progress-view/src/lib.rs:205` and `:373`.
+  - `apps/studio/tests/progress.rs: playing_a_second_re_renders_the_progress_bars_leaves_and_nothing_else`.
+- Missing:
+  - No test that a tap on the bar in a window reaches `transport.seek` and moves the engine's playhead (the ruler has one: `gestures.rs: a_click_on_the_ruler_moves_the_engines_playhead`).
+  - The check says "maps x to time"; the new bar maps a tapped section or bar, not an x position. Fine if that's the design; it should be written down.
+- A test would close: the window-level tap → engine playhead test, copied from the ruler's.
+
+<a id="row-89"></a>
+
+### 89. `ui/performer`
+
+**State: not started**
+
+- Evidence: nothing named performer screen in the rewrite. `features/music/lyrics/lyrics-view` (4 tests, ran on voyager: 4 passed) draws the lyric lines and the confidence monitor, which is row-adjacent but not the performer screen (old `studio-panels/performer.rs`, app-shell `PerformerScreen` mount and 22 perform-panel handlers). `features/setlists/performing/set-performance`'s `Performer` is the set player, not a screen.
+- If the owner's "most of the screens and tools still in old Studio are not ported: a better version gets built instead" (REPORT, 2026-12-02) is read as covering it, the state is "rebuilt new: not started"; either way nothing exists.
+- Missing:
+  - A performer screen, and a test that it draws the same lines for a given position.
+
+<a id="row-90"></a>
+
+### 90. `apps/engine`
+
+**State: partly**
+
+- Evidence:
+  - `apps/engine`: `tests/engine.rs` (`it_plays_seeks_and_renders_a_click_on_the_beat_and_meters_every_processor`, `its_actions_are_tools_over_mcp`, `a_project_opened_and_the_same_project_built_by_actions_render_the_same`, `a_reaper_project_opens_says_what_it_didnt_carry_and_renders_the_whole_song`, `a_session_saved_edited_as_text_and_reopened_renders_the_edit_and_undo_takes_it_back`, …) and `tests/helpers.rs` 2. Ran on voyager: 7 + 2 passed. This covers old `engine_headless` (`a_headless_engine_is_driven_through_its_action_list`).
+  - Old `live` 7 (the hand-over): `set-performance` `with_roll_on_the_next_song_takes_over_on_the_frame_the_first_ends`, `a_segue_rolls_on_even_with_roll_on_off`, `stopping_calls_off_the_hand_over_and_closing_closes`. Ran on voyager: set-performance 16 + 1 passed.
+  - `apps/studio-engine/tests/reference.rs: every_reference_session_nulls_against_the_old_engine` (`#[ignore]`, needs the renders on thebattleship; REPORT gives plain 7/7, prepared 4/7, as-opened 0/7).
+- Missing:
+  - The fixture harness against the new binary: no `just test-fixtures`; old daw-extension fixtures (12 test modules) not ported; `just reference` needs thebattleship's renders, so it can't run here.
+  - Old `view_link` 1 (`a_window_on_the_in_memory_link_gets_the_set_waves_lanes_overlay_and_controls`): the window link is replaced, with no owner word dropping it.
+  - The launcher behaviours: attach or spawn, `--stop`, `--status`, `--reopen` from `last-open.json`, the engine registry `<config>/fts/engines/studio-<pid>.json`, replacing an engine of another build: no test.
+  - The MCP door's address and discovery (127.0.0.1:47811, `FTS_MCP_*`, `session-mcp.json`, refusing browser origins): no test.
+
+<a id="row-91"></a>
+
+### 91. `apps/studio` (+ screens host, org/setlist/song screens)
+
+**State: partly**
+
+- Evidence:
+  - `apps/studio/tests`: `app.rs` (`the_app_opens_a_session_folder_made_by_actions_and_plays_it`, `the_app_opens_a_reaper_project_and_plays_it`, `a_refused_action_is_said_on_the_window_and_changes_nothing`), `layout.rs` 10 (screensets), `library.rs` 3, `keys.rs` 5, `gestures.rs` 8, `together.rs` 6, `midi_editor.rs` 4, `seeing.rs` 3, `recording_together.rs` 1, `two_studios.rs` 1, `rerenders.rs` 2, `progress.rs` 1, `showcase.rs` 3 (1 ignored: the long renders). Ran on voyager: `app` 3, `together` 6, `midi_editor` 4, `two_studios` 1 passed (the rest counted, not run).
+  - STUDIO_* in coverage.tsv: of 41, 26 covered, 5 missing, 10 not carried.
+- Missing:
+  - The app opening the golden template: no app test (the template is applied in `studio-engine/tests/prepare.rs` at engine level).
+  - "Every pane in `hosted.rs` opens": the old pane list is replaced by screensets; with the owner's 2026-12-02 decision ("most of the screens … not ported: a better version gets built instead") the check needs rewriting against the screensets that ship.
+  - STUDIO_ORG_CREATE/MEMBERS/INVITE/JOIN/REMOVE: missing (account contract).
+  - The 10 "not carried" STUDIO_* (NAVIGATE, ROUTE, FIRST_RUN, ARRANGEMENT, SESSION_CLOSE, HOME, LAUNCHER_WINDOW, RIG_WINDOW, SESSION_VIEW, ENGINE) are the coverage worker's verdicts, not the owner's.
+  - Old `tests/it` (first_run, org_create, org_invites, setlists, web_boot, web_room): none ported by name.
+  - CLI `--version`, `--crash-test`, `--join <link>`; the control socket `studio.sock`; Luau SCRIPT_RUN; app-shell `shot`: no test.
+  - REPORT: "macOS: builds, its tests pass, it ran; nobody has looked at what it draws."
+
+<a id="row-92"></a>
+
+### 92. `apps/studio-web` (the engine in the page)
+
+**State: not started**
+
+- Evidence: no `wasm32` target, AudioWorklet or `web_boot` anywhere in `apps/` or `features/` (only `wasm32` cfgs inside a few dsp and widget crates). PARITY's "Needs: keep or drop (table 4)" has no owner answer in REPORT.md.
+- Missing:
+  - The owner's keep-or-drop.
+  - If kept: the engine in a page with an AudioWorklet, and `web_boot` (multitrack-click plays in the page).
+
+<a id="row-93"></a>
+
+### 93. `apps/kf` (+ chart-import)
+
+**State: partly**
+
+- Evidence:
+  - `apps/kf`: old `xtask/kf` tests 24/24 by name (`parses_setlists`, `matches_reaper_payloads`, `svg_follow_marks_each_bar_with_its_time`, …) plus `tests/starts.rs` 3 (`parse_prints_the_chart_structure`, `svg_renders_the_chart`, `a_bad_command_fails`). Ran on voyager: 22 + 3 passed.
+- Missing:
+  - chart-import's 3 tests: 0/3 (`a_setlist_names_its_songs_not_its_comments`, `the_first_folder_with_a_match_decides_and_differing_copies_are_ambiguous`, `titles_match_without_case_punctuation_or_track_number`); no chart-import subcommand found in `apps/kf`.
+  - "Each subcommand runs on the fixtures": only `parse` and `svg` are run by a test, out of 30+ (pdf, png, render, gallery, musicxml, chordsheet, docs, sync, karaoke, lyrics-*, voices, transcribe, guide-chart, bench, models, score, parts, book, pdf-score, orchestrate, session).
+  - `.rpp` export waits for the REAPER reader (PARITY row note).
+- A test would close: a `tests/starts.rs` case per subcommand on `features/music` fixtures (each exits 0 and writes its output).
+
+<a id="row-94"></a>
+
+### 94. `apps/keyflow-lsp`
+
+**State: partly**
+
+- Evidence: `apps/keyflow-lsp` (old `keyflow-lang/src/bin/keyflow-lsp.rs`, no old tests). `tests/starts.rs: it_answers_initialize_and_exits_when_stdin_closes`. Ran on voyager: 1 passed.
+- Missing:
+  - Diagnostics on the keyflow fixtures equal to the old LSP's: no golden of the old diagnostics, no test.
+- A test would close: run the old binary once on each fixture `.kf`, commit its `publishDiagnostics`, compare.
+
+<a id="g1"></a>
+
+### G1
+
+**State: partly**
+
+- Evidence:
+  - `reference/6985ad98f/actions.json` (2.6 MB; 290 actions with descriptions and `takes`/`gives` JSON Schemas, gathered from `daw-extension --engine` at `6985ad98f` over MCP `actions` + `describe`), `mcp-tools.json` (engine 5 tools, studio-mcp 39 tools with `inputSchema` and its instructions), `studio-actions.json` (41 STUDIO_*). Committed in `d5602e44` ("reference: the old engine's renders and golden lists"); `reference/6985ad98f/README.md` §"The golden lists (G1)" says how.
+  - Rows 83 and 91 check against them: `features/control/actions/actions/tests/coverage.rs` (`every_old_action_and_tool_has_one_row_and_every_covering_action_exists`, `the_coverage_table_is_up_to_date`). Ran on voyager: 2 passed.
+- Missing:
+  - The 39 studio-mcp tools' schemas are studio-mcp's built-in ones, not the ones the app describes at run time: README: "Capturing the described schemas needs the desktop app running, which was out of scope here."
+  - 26 ids of Appendix B aren't in the headless engine's list (REAPER extension `DAW_*` 10, rig/tone 7, `DRUMS_SAMPLES*`, `IGNITION_SESSION_*`, `AUTO_CROSSFADE`, test-only ones): never captured from the app that has them.
+  - Nothing fails on a renamed or removed parameter: `coverage.rs` checks names only, not the schemas (screens §2.2: "CI fails on a removed or renamed name or parameter").
+  - Screens.md speaks of "about 580" action names; the golden has 290 engine + 41 app. Whether the rest exist (registered with a song open, or by the app) is unchecked.
+
+<a id="g4"></a>
+
+### G4
+
+**State: partly**
+
+- Evidence:
+  - `apps/studio/tests/app.rs: the_app_opens_a_reaper_project_and_plays_it` opens R1's `reference/6985ad98f/sessions/multitrack-click/multitrack-click.RPP` in an engine, opens a window, checks the three tracks and the Intro/Verse 1/Chorus 1 regions are on screen, plays through the window's transport action, renders 96,000 frames offline and checks the graph's meter ran blocks.
+  - Two people: `together.rs: an_edit_in_one_appears_in_the_other_and_in_the_engine`, `midi_editor.rs: a_note_one_person_adds_arrives_in_the_others_editor` (a window each), `two_studios.rs: two_studios_share_one_project_over_loopback` (two engines, real sockets).
+  - Ran on voyager: `cargo test -p studio --test app --test together --test midi_editor --test two_studios`: 3, 6, 4, 1 passed.
+- Missing:
+  - It isn't one run: open the R1 fixture, play, open a second window, edit in one, see it in the other. Those are separate tests on separate projects (the two-window ones build their own song).
+  - The playhead advancing isn't asserted: `play_and_check_meters` asserts the bar's `playing` equals the engine's (both false would pass) and that blocks ran. REPORT's open bug ("about 1 in 20 transport actions sent to a fresh offline engine never apply") is why.
+  - "Audio leaves the null device": the test renders offline (`render_wav`), not through a device; no check the audio is non-silent.
+  - The engine and the app are in one test process, not started as the `engine` and `studio` programs.
+- A test would close: one test in `apps/studio/tests/app.rs` that opens multitrack-click.RPP, plays through the null device for 1 s, asserts the playhead > 0.9 s and a non-zero peak on the device's output, opens a second window, renames a track in one and finds it in the other's HTML.
+
+<a id="g6"></a>
+
+### G6
+
+**State: done (at `1dcad37`; re-run at the swap)**
+
+- Evidence: `git -C /Volumes/dev-drive/studio/main log --oneline 6985ad98f..origin/main` (origin/main is `1dcad370e`, last fetched 2026-11-30, the commit PARITY names): one commit, `1dcad370e fix(ci): main's Gates pass again — desktop.yml's Nix and no-captures changes made in its generator (#828)`, touching only `.github/workflows/desktop.yml`, `xtask/workflows/src/{desktop,steps,testflight}.rs` and a change file. That is PARITY table 2's "xtask/workflows (CI generator)" row (not carried, replaced by step 0's CI). No new behaviour.
+- Caveats (not gaps in the check as written):
+  - I did not fetch (brief), so a GitHub `main` newer than `1dcad37` would not show; REPORT (2026-12-01) still says GitHub `main` is at `1dcad37`.
+  - The old checkout's current branch `feat/no-issue-ignition-recital-show` has an unpushed commit `f2941105a` (Nov 30) with new behaviour (Ignition screenset, runtime screensets, tower lamps in colour, Out of the Black programmed from its stems; 45 files, lighting viz, daslight, show triggers). Not on `main`, so outside G6 today; if it merges, G6 has to be redone and rows 74, 76, 77 looked at.
+
+Tally: done 0, partly 15, not started 2, not carried 0, rebuilt new 0 (rows 78-94; gate items: G1 partly, G4 partly, G6 done)
