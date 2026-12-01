@@ -549,6 +549,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 
 **State: partly**
 
+- **Since the walk** (`rw/two-processes`, `0489f8ca`): **a null device that plays in real time**: `features/engine/devices/null-device`, the engine's `Output::Null` (`studio --null`). A clock thread of its own calls the engine block after block as time passes, and keeps the frames played and the loudest sample handed to it (`Engine::device_heard`); allocates nothing once open; a block woken more than a block late counts as an xrun. Ran on voyager: `null-device` the audio-device conformance suite (1) and `what_it_is_handed_is_heard_and_its_clock_follows_time` (a tenth of a second of frames takes a tenth of a second), 2 passed. Still missing from the check: the 2 s run asserting no xruns, and the old `only_the_name_null_chooses_it` (the choice is a flag and `Output::Null`, not a device name).
+
 - Evidence (all ran on voyager and passed):
   - `features/engine/devices/midi-device` `src/tests.rs`: 12, including `a_selector_matches_names_as_the_old_backends_did` and the hot-plug test `a_port_appears_and_disappears_and_its_settings_wait_for_it`.
   - `midi-ports`: 22 unit, `conformance.rs` 9, `ports.rs` 6 (among them `a_note_in_reaches_the_audio_thread_at_the_frame_the_rule_gives` and `on_alsa_an_id_is_client_and_port_name`).
@@ -1456,6 +1458,15 @@ None of these rows is covered by an owner's "not carried" or "rebuilt new" sente
 
 **State: partly**
 
+- **Since the walk** (`rw/two-processes`, `fd2d3b14`, `0489f8ca`): **a carrier between processes with a door**: `features/session/carriers/socket-carrier`.
+  - The relay listens on a Unix socket, `<runtime>/session-<pid>-<n>.sock`, mode `0600`, in the user's runtime folder (`$XDG_RUNTIME_DIR/fts-studio`, else `<temp>/fts-studio-<uid>`), made `0700` and refused when it's another user's or readable by others. Nothing binds a port.
+  - A connection's first frame is its hello. It is refused with a typed reason (`carrier::Refusal`: `no_token`, `wrong_token`, `wrong_owner`, `not_private`, in `CarrierError::Refused`) unless its process runs as the session's user (SO_PEERCRED, getpeereid) and it brings the session's pass (32 random bytes per session, compared in constant time). A peer checks that the socket and its folder are its user's and private before its pass goes anywhere.
+  - The pass reaches a window the host didn't start through `<socket>.ticket` (`0600`): claimed by rename, read, removed; laid again only when someone knocks without one. Never on a command line, in the environment or a log; `Debug` hides it.
+  - Invites to a socket are `unix:<path>` (`Invite::local`), which the session host takes beside `127.0.0.1:<port>`. The app shares over it (`studio-assembly::local_network`), windows too.
+  - Ran on voyager: `socket-carrier` `tests/conformance.rs` (the carrier-conformance suite, 5) and `tests/door.rs` 12 (`a_peer_without_the_pass_is_refused`, `a_wrong_pass_is_refused`, `a_process_of_another_user_is_refused_even_with_the_pass`, `a_folder_others_can_read_is_refused_both_ways`, `the_pass_is_picked_up_once_and_is_gone_from_the_disk`, `the_pass_is_never_shown`, `when_the_host_stops_every_joined_window_hears_it`, the lock's four); `carrier` 9; `session-host` 9; all passed.
+  - Nothing of it runs on an audio thread: `apps/studio/tests/socket_session.rs: a_session_over_the_socket_carrier_never_touches_the_audio_thread` (two engines on two socket networks, 40 fader and item edits while one plays through the null device, a counting allocator on its marked clock thread: none; a deliberate allocation there fails it). Passed on voyager.
+- Still missing (with the above): the old gate's 4 by name (they test the websocket's bearer and iroh admission, which aren't built), the websocket carrier and its token in `<config>/fts/engine-token`, the iroh carrier with `engine-peers.json`. The "wrong owner" refusal is tested with the door set to another user (`Admit`), not a second account: a test can't run as two users.
+
 - Evidence:
   - `features/session/carriers/{carrier,carrier-conformance,carrier-fake,loopback-carrier}`. Ran on voyager: carrier 8 (`only_this_machine_is_reached`, `an_invite_never_shows_its_pass`, …), carrier-fake 1 + `tests/conformance.rs` 5 + `tests/session.rs` 1 (`ten_devices_converge_over_a_network_that_loses_a_fifth`), loopback-carrier `tests/conformance.rs` 6 (`the_relay_listens_on_loopback_only` and the 5 conformance promises), all passed.
 - Missing:
@@ -1602,7 +1613,7 @@ None of these rows is covered by an owner's "not carried" or "rebuilt new" sente
 - Missing:
   - The fixture harness against the new binary: no `just test-fixtures`; old daw-extension fixtures (12 test modules) not ported; `just reference` needs thebattleship's renders, so it can't run here.
   - Old `view_link` 1 (`a_window_on_the_in_memory_link_gets_the_set_waves_lanes_overlay_and_controls`): the window link is replaced, with no owner word dropping it.
-  - The launcher behaviours: attach or spawn, `--stop`, `--status`, `--reopen` from `last-open.json`, the engine registry `<config>/fts/engines/studio-<pid>.json`, replacing an engine of another build: no test.
+  - The launcher behaviours: attach or spawn, `--stop`, `--status`, `--reopen` from `last-open.json`, the engine registry `<config>/fts/engines/studio-<pid>.json`, replacing an engine of another build: no test. **Since the walk** (`rw/two-processes`, `0489f8ca`): the rewrite's launcher is per session folder, not per engine. `studio <folder>` hosts it and takes `.session-host` (its pid and socket, taken whole once the relay listens, live while the socket answers, as old Studio checked liveness: a connect, never a pid). `studio` on a folder hosted already joins it as a second window process (its engine silent, the pass from the ticket); a lock left by a dead host is taken over. Closing the host closes the session: every joined window is told and exits; hosting isn't handed on (old Studio didn't either). Tested: `apps/studio/tests/two_processes.rs` (2, below in G4) and `socket-carrier` `tests/door.rs` (`a_second_studio_on_a_hosted_folder_joins_the_host`, `a_stale_lock_from_a_dead_host_is_taken_over`, `a_torn_lock_is_stale_too`). Still not built: `--stop`, `--status`, `--reopen`, the engine registry, replacing another build.
   - The MCP door's address and discovery (127.0.0.1:47811, `FTS_MCP_*`, `session-mcp.json`, refusing browser origins): no test.
 
 <a id="row-91"></a>
@@ -1678,7 +1689,18 @@ None of these rows is covered by an owner's "not carried" or "rebuilt new" sente
 
 ### G4
 
-**State: partly**
+**State: partly** (one run built; done once it passes on Linux at the merge, with the `rewrite` commit)
+
+- **Since the walk** (`rw/two-processes`, `0489f8ca`): **G4 is one run of two real processes**, `apps/studio/tests/two_processes.rs: two_studio_processes_open_r1_play_it_edit_together_and_close_cleanly`:
+  - R1 (`multitrack-click.RPP`, its media written as `fixture.toml` says) made a session folder;
+  - `studio <folder> --drive --null` hosts it and plays through the null device: the playhead passes 0.5 s, the transport bar shows it playing, the device's clock ran (at least 24,000 frames) and its loudest sample is above 0.05;
+  - a second `studio <folder> --drive` joins it through the launcher (it finds the lock, comes in through the socket's door with the ticket's pass) and shows R1's three tracks;
+  - a fader moved in the host shows in the second window, an item moved in the second window shows in the host, and the host is still playing;
+  - the host stops and quits; the joined window is told the host stopped and ends; both exit 0;
+  - the folder reopens with both edits; no lock, socket or ticket is left.
+  - Each process is driven over stdin and stdout (`studio --drive`, `apps/studio/src/drive.rs`); every wait is on an answer, bounded; nothing sleeps. Children run with telemetry off and their own home and runtime folders.
+  - Also `a_folder_left_locked_by_a_host_that_died_is_hosted_again`.
+  - Ran on voyager (macOS): 2 passed, about a second; the main test 5 times in a row, all passed. Not yet run on Linux.
 
 - Evidence:
   - `apps/studio/tests/app.rs: the_app_opens_a_reaper_project_and_plays_it` opens R1's `reference/6985ad98f/sessions/multitrack-click/multitrack-click.RPP` in an engine, opens a window, checks the three tracks and the Intro/Verse 1/Chorus 1 regions are on screen, plays through the window's transport action, renders 96,000 frames offline and checks the graph's meter ran blocks.

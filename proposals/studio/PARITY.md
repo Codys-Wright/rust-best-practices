@@ -50,10 +50,12 @@ Still open:
 
 ### The ten gaps that matter most for "open a real project, play it, two windows edit together"
 
-1. **G4 isn't one run.** Open the R1 fixture, play through the null device,
-   see the playhead advance and audio leave the device, open a second window,
-   edit in one and see it in the other: today these are separate tests on
-   separate projects, and play and the playhead aren't asserted
+1. **G4 is one run, waiting on Linux** (`rw/two-processes`): two real
+   `studio` processes on the R1 fixture. The host plays through the null
+   device (the playhead advances, sound leaves the device); a second
+   started on the same folder joins it through the launcher; a fader and an
+   item move, each seen in the other; both exit cleanly and the folder holds
+   the edits. Passes on macOS; done when it passes on Linux at the merge
    ([G4](parity/walk.md#g4)).
 2. **The transport is held to its old tests**: `transport_engine` (21) 18
    pass, 3 ignored as not built (varispeed ×2, the soft clock); the
@@ -75,10 +77,15 @@ Still open:
    needs to play in real time. Both faults the port found are fixed
    (renders host their own plug-in instances; a plug-in's panic leaves it
    unavailable, the engine carrying on) ([row 25](parity/walk.md#row-25)).
-6. **Two windows in two processes have no safe way in**: only the loopback
-   relay exists; no engine token, Unix socket, websocket or iroh carrier, none
-   of the old gate's 4 tests, and no launcher (attach or spawn, `--reopen`, the
-   engine registry) ([rows 81](parity/walk.md#row-81),
+6. **Two windows in two processes have a safe way in, on one machine**
+   (`rw/two-processes`): a Unix socket (`0600`, in the user's `0700` runtime
+   folder) behind a per-session pass handed over in a ticket file picked up
+   once; each refusal typed (no pass, wrong pass, another user, a folder
+   others can read); and a launcher per session folder (a second Studio on a
+   hosted folder joins it, a dead host's lock is taken over, closing the host
+   closes the session). Still missing: the websocket and iroh carriers, the
+   old gate's 4 tests (they test those), `--stop`/`--status`/`--reopen` and
+   the engine registry ([rows 81](parity/walk.md#row-81),
    [90](parity/walk.md#row-90)).
 7. **Sync's old tests pass, but for what isn't built**: `live-doc` (15)
    and `session-sync` (28): 25 pass, 0 fail, 18 ignored as not built: a
@@ -334,7 +341,7 @@ From ORCHESTRATION.md's "The swap". Item 3's "CI is green" reads **"the same che
 | G1 | Golden lists exist before screens and actions are rebuilt | the old engine prints its action list once (`run {id:"SESSION_ACTIONS"}` or MCP `actions` + `describe`) and the 39 MCP tool names and schemas; both committed; rows 83, 91 check against them ([p §2b](parity/project.md#controlactions-to-add-and-apps), [s §2.2](parity/screens.md#22-control)) | an old build in a separate checkout | **partly** ([walk](parity/walk.md#g1)): the lists are committed (`reference/6985ad98f/actions.json`, `mcp-tools.json`, `studio-actions.json`) and `actions/tests/coverage.rs` checks against them (2 passed on voyager); schemas aren't checked, the app's described MCP schemas and 26 Appendix B ids never captured |
 | G2 | Reference renders of the agreed projects match the old engine | **R1** six fixture sessions (arrangements, chart-repeats, drum-kit, markers-only, multitrack-click, same-name) + `Waltz.RPP`, generated media: whole-song MIX_RENDER sample-aligned null ≤ −120 dBFS and integrated LUFS within 0.01 LU (relaxing to −100 dBFS for summing order is decided once and written here). **R2** drum-kit with its fx chain at 64, 128, 1024 frames, render-ahead on and off: every render nulls against the others. **R3** Unbreakable (thebattleship only, skipped visibly elsewhere): whole song and `MIX_RENDER {from:"IN", to:"OUT end"}`; LUFS within 0.1 LU, true peak within 0.2 dB, per-track post-fader null ≤ −90 dBFS without third-party plug-ins, master correlation ≥ 0.999; free-running plug-ins compared by loudness only, by name. **R4** `template.rpp`: RPP → open → save byte-identical (no render). ([p §3](parity/project.md#proposed-reference-set-for-the-whole-engine-render)) | the set agreed (table 4 #10); old renders made | not started |
 | G3 | On `rewrite`: layout, clippy, tests | locally on `rewrite`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` for every target, every test, `cargo xtask layout` (step 0's `just ci`) | | passes at step 0 (`4a4a2c4`); re-run at the swap |
-| G4 | The app starts, opens a real project, plays, two windows edit together, automated | one automated run: start the engine and `studio`, open a fixture session (R1), play, check the playhead advances and audio leaves the null device; open a second window, edit in one, see it in the other | | **partly** ([walk](parity/walk.md#g4)): `studio/tests/app.rs: the_app_opens_a_reaper_project_and_plays_it` and the two-window tests (`together.rs`, `midi_editor.rs`, `two_studios.rs`) pass on voyager, but as separate tests on separate projects; the playhead advancing and audio at a device aren't asserted |
+| G4 | The app starts, opens a real project, plays, two windows edit together, automated | one automated run: start the engine and `studio`, open a fixture session (R1), play, check the playhead advances and audio leaves the null device; open a second window, edit in one, see it in the other | | **partly** ([walk](parity/walk.md#g4)): one run built (`rw/two-processes`): `studio/tests/two_processes.rs: two_studio_processes_open_r1_play_it_edit_together_and_close_cleanly` (two `studio` processes on R1: plays through the null device, playhead and device asserted, the second joins by the launcher, edits seen both ways, both exit cleanly) passes on voyager; done once it passes on Linux at the merge |
 | G5 | The old main is safe | tag `legacy-<date>` and branch `legacy` at the old main's commit, pushed, confirmed with `git ls-remote` | | not started |
 | G6 | What landed on old `main` after `6985ad98f` is in this list | `git log 6985ad98f..origin/main` (GitHub `main` was at `1dcad37` tonight) read; each new behaviour is a row here or in table 2 | | **done** ([walk](parity/walk.md#g6)): `6985ad98f..1dcad370e` is one CI-generator commit (table 2's row); GitHub `main` checked with `git ls-remote` on 2026-12-01: still `1dcad370e`. Redo at the swap |
 
