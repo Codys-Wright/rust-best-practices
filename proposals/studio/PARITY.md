@@ -72,9 +72,11 @@ Still open:
    regenerated, and `session.prepare` isn't an action
    ([rows 18](parity/walk.md#row-18), [33](parity/walk.md#row-33)).
 5. **The graph's old tests pass, but for what isn't built**: 99 (with
-   `locate_pdc`), 48 pass, 0 fail, 51 ignored as not built: render-ahead,
-   several threads, a plug-in sleeping, what a song the size of Unbreakable
-   needs to play in real time. Both faults the port found are fixed
+   `locate_pdc`), 61 pass, 12 moved to the crate that does the work and
+   pass there, 0 fail, 26 ignored as not built: render-ahead in the engine
+   (its plan and player are built), what a song the size of Unbreakable
+   needs to play in real time. Plug-ins sleep, and the graph renders on
+   several threads, bit for bit one thread's (`rw/render-ahead`). Both faults the port found are fixed
    (renders host their own plug-in instances; a plug-in's panic leaves it
    unavailable, the engine carrying on) ([row 25](parity/walk.md#row-25)).
 6. **Two windows in two processes have a safe way in, on one machine**
