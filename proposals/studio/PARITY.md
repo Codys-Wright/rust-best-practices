@@ -55,12 +55,12 @@ Still open:
    edit in one and see it in the other: today these are separate tests on
    separate projects, and play and the playhead aren't asserted
    ([G4](parity/walk.md#g4)).
-2. **The transport isn't held to all its old tests**: `transport_engine` (21)
-   and `locate_pdc` (8) are ported (24 pass or are ignored as not built:
-   varispeed, the soft clock, cancelling a seek, the locate declick,
-   render-ahead); the cursor's 17 and the bar's presses aren't. (The lost
-   transport action of REPORT was fixed by architect's `lean-transport-fix`.)
-   ([row 1](parity/walk.md#row-1)).
+2. **The transport is held to its old tests**: `transport_engine` (21) 18
+   pass, 3 ignored as not built (varispeed ×2, the soft clock); the
+   cursor's 17 were already in `timeline-state` (the walk missed them); a
+   locate while playing is declicked and a seek can be taken back; the
+   bar's presses are a tested value and Forward works (`rw/engine-faults`).
+   Still not built: varispeed, the soft clock ([row 1](parity/walk.md#row-1)).
 3. **Existing songs don't open**: nothing reads any old on-disk format
    (one-file `.session`, the `.session` + `.fts-session` pair, ARCHDOC, the
    Styx folder), and there is no migration test ([row 13](parity/walk.md#row-13)).
@@ -69,22 +69,22 @@ Still open:
    golden template's golden files (`template.rpp`, 36 `.rows`) aren't
    regenerated, and `session.prepare` isn't an action
    ([rows 18](parity/walk.md#row-18), [33](parity/walk.md#row-33)).
-5. **The graph's old tests are ported, and found two faults**: 99 (with
-   `locate_pdc`), 40 pass, 3 fail, 56 ignored as not built (render-ahead,
-   several threads, a plug-in sleeping: what a song the size of Unbreakable
-   needs to play in real time). The faults: a render or a listen plays
-   hosted plug-ins dry (the mixdown's copy has no plug-in host), and a panic
-   while building a plug-in's node leaves every later edit panicking
-   ([row 25](parity/walk.md#row-25)).
+5. **The graph's old tests pass, but for what isn't built**: 99 (with
+   `locate_pdc`), 48 pass, 0 fail, 51 ignored as not built: render-ahead,
+   several threads, a plug-in sleeping, what a song the size of Unbreakable
+   needs to play in real time. Both faults the port found are fixed
+   (renders host their own plug-in instances; a plug-in's panic leaves it
+   unavailable, the engine carrying on) ([row 25](parity/walk.md#row-25)).
 6. **Two windows in two processes have no safe way in**: only the loopback
    relay exists; no engine token, Unix socket, websocket or iroh carrier, none
    of the old gate's 4 tests, and no launcher (attach or spawn, `--reopen`, the
    engine registry) ([rows 81](parity/walk.md#row-81),
    [90](parity/walk.md#row-90)).
-7. **Sync's old tests are ported, and found a fault**: `live-doc` (15) and
-   `session-sync` (28): 23 pass, 2 fail, 18 ignored as not built (a seed
-   over 8 MiB in parts, the presence throttle, the lineage check, crop). The
-   fault: a shallow copy can't seed a newcomer ([row 78](parity/walk.md#row-78)).
+7. **Sync's old tests pass, but for what isn't built**: `live-doc` (15)
+   and `session-sync` (28): 25 pass, 0 fail, 18 ignored as not built: a
+   seed over 8 MiB in parts (today it never arrives), the presence
+   throttle, the lineage check, crop. The shallow-copy fault is fixed
+   ([row 78](parity/walk.md#row-78)).
 8. **What one window shows the other can't share**: 20 `timeline.*` and
    `arrangement.*` actions (selection, time selection, razor, zoom, snap, edit
    cursor) are "not served: a window" ([row 19](parity/walk.md#row-19)).
