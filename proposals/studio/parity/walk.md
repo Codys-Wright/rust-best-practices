@@ -702,3 +702,648 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 - A test would close: in `apps/studio-engine/tests/lighting.rs`, a lighting item with a clip at bar 9 at 120 bpm, run at blocks of 64, 256 and 1,024 and at 30, 40 and 44 Hz. The first DMX frame spanning 768,000 carries the cue, and the frame before does not.
 
 Tally: done 0, partly 16, not started 0, not carried 0, rebuilt new 1
+
+## Rows 35 to 53 (dsp/shared through apps/fx-plugins)
+
+Walked on voyager (macOS, aarch64), 2026-12-01, rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`).
+Every "ran on voyager" count below comes from `direnv exec . cargo test -p <crates> --no-fail-fast` in that tree. The `-view` crates' tests only build with a non-default feature (`[[test]] required-features`), so they were run as
+`cargo test -p <x>-view --features <x>-native` (`mic-ui` for mic, `reverb-native,reverb-ui` for reverb). **A plain `cargo test`, `just ci` or `TESTS.md` never runs them.** TESTS.md lists every `-view` at 0 tests, which is why.
+
+Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features/dsp/<family>` against every `#[test]` name under the rewrite's `features/dsp`.
+
+**The five checks of dsp.md §3, across every effect family:**
+- (a) b79^ golden restored: **met** for eq, dynamics (comp), delay, reverb, saturation. No family has a golden that fails on this Mac. Families with no old golden (modulation, pitch, mic, trigger, level) still have none recorded.
+- (b) processor test (no allocation after prepare, latency by impulse): **met** by every `-engine` crate's `tests/play.rs` (`processing_allocates_nothing_while_another_thread_changes_…`, `its_declared_latency_is_what_an_impulse_measures…`). There is **no engine** for vocal-leveling or tune, and none for the pitch shifters outside PSOLA, WSOLA, granular and spectral.
+- (c) params round trip: **all 27 old `param_round_trip` tests are carried** (eq 6, delay 6, reverb 7, saturation 6, comp 1, mic 1) and pass. Modulation, trigger, pitch, unison, transient, limiter and gate have no parse-what-it-prints test.
+- (d) plug-in bundle loads in a CLAP host, nulls against the engine to 1e-6, and has today's ids: **not met for any family.** There is no `apps/fx-plugins`, no `bundler.toml`, and no CLAP export of any FTS effect (`rg 'export_clap|clap_entry|nice_plug'` finds only parameter tests). `clap:com.fasttrackstudio.eq` appears only as a test string in `plugin-host` and `mixer-view-model`.
+- (e) faces: **not met.** `features/ui/kit/plugin-faces` was moved but has 0 tests. None of the 15 b79^ `features/ui/plugin-faces/tests/*.rs` files was restored (71 tests: lint, binding, namespacing, `a_second_regeneration_is_byte_identical`, no brand name). Only reverb has face tests (`reverb-view/tests/faces.rs`, 3). drum-trigger-view uses no face at all.
+
+---
+
+<a id="row-35"></a>
+
+### 35. `dsp/shared` (+ stack, test support)
+
+**State: partly**
+
+- Evidence:
+  - `features/dsp/shared/dsp-core`: 152 inline, `tests/loudness.rs` 19 and `tests/oversampling.rs` 12 (ran on voyager: 183 passed). Every one of 6985's 184 dsp-core test names is present.
+  - The golden harness and counting allocator are in `dsp-core/src/golden/{golden,alloc}.rs` (`install_counting_allocator!`, `measure_alloc`).
+  - `features/dsp/shared/effect-stack`: ran on voyager, 14 passed. These include 6985's 4 `stack/pool` tests (`single_stage_is_the_stage`, `order_swaps_a_lane_serial_chain`, `pan_places_each_lane_mono_on_one_side`, `dry_once_counts_the_dry_once`) and 10 of b79^'s 15 stack tests.
+  - The null helper `align_by_latency` is in `analysis-dsp/src/null.rs` (`latency_alignment_restores_a_null`).
+- Missing:
+  - Port 5 of b79^ `features/dsp/stack/src/{lib,pool}.rs`'s tests: `an_empty_pool_is_a_wire`, `lane_gain_mute_and_solo`, `removing_a_stage_from_the_topology_does_not_leak_state`, `serial_within_a_lane_parallel_across_lanes`, `slot_zero_alone_is_the_plain_plugin`.
+  - No test that `stack::verify` gain compensation holds for 1, 2 and 8 lanes. `coherent_parallel_lanes_are_as_loud_as_one` and `power_sum_normalizes_by_sqrt_n` are near it but don't sweep the lane counts.
+- A test would close: a gain-compensation test for 1/2/8 lanes in `effect-stack/src/verify.rs`.
+
+<a id="row-36"></a>
+
+### 36. `dsp/eq`
+
+**State: partly**
+
+- Evidence (ran on voyager: eq + eq-dsp + eq-engine 314 passed, 5 ignored; eq-view with `eq-native` 8 passed, 1 ignored):
+  - (a) `eq-dsp/tests/golden.rs`, 13 passed, reading 37 goldens. The named tests are all there and pass: `a_bypassed_band_is_bit_transparent`, `block_size_does_not_change_the_output`, `unstable_designs_retain_the_previous_stable_cascade`, `excessive_host_slopes_saturate_at_brickwall`, `unsupported_bandpass_variant_is_rejected`.
+  - The 43 restored non-golden tests are in `tests/{api 14, bandpass 2, engine 16, model 8, overheads_preset 2, shelf_probe 1}`.
+  - 5 inherited ignored design tests, explained and measured in `tests/old_studio_tolerances.rs` (5 passed).
+  - (b) `eq-engine/tests/play.rs`: `processing_allocates_nothing_while_another_thread_changes_its_parameters_and_model`, `its_declared_latency_is_what_an_impulse_measures`, `a_spectral_band_from_the_start_declares_its_stft_and_the_impulse_lands_there`. Also `eq-engine/tests/golden.rs`, 5 goldens through the engine.
+  - (c) `eq-view/tests/param_round_trip.rs`, 6 passed, including `stage_one_keeps_the_pre_stack_persist_keys`.
+- Missing:
+  - (d) no FTS EQ bundle, no CLAP-host load test, no null of bundle against engine, no id check against `bundler.toml`.
+  - (e) no EQ face tests. Port the eq part of b79^ `plugin-faces/tests/comp_vca_eq.rs`, and add a test that the face's control set equals the `eq` contract.
+  - `proq_presets` (9 b79^ tests, `#![cfg(feature = "native")]`) not ported.
+  - The GUI and screenshot suites have not been rewritten as face-state tests (`gui_editor` 63, `gui_headless`, `gui_smoke`, `scene_snapshot` 7, `screenshots`).
+  - The golden runs here were within tolerance; bit-exactness (`GOLDEN_EXACT=1`) was not run.
+
+<a id="row-37"></a>
+
+### 37. `dsp/dynamics`
+
+**State: partly**
+
+- Evidence (ran on voyager: comp, dynamics-dsp, comp-engine, gate, gate-engine, limiter and limiter-engine together, 150 passed; dynamics-view with `comp-native` 4 passed):
+  - (a) `dynamics-dsp/tests/golden.rs`, 9 passed (16 goldens).
+  - The 12 restored tests: `gain_law` 2, `capture_release` 1 (`captured_release_including_makeup_and_residual_compression` against `la2a_release.csv`) and `model` 9. The gate's 10 engine tests are in `tests/gate_engine.rs` (10 passed).
+  - Limiter ceiling: `dynamics-dsp/src/limiter.rs: no_sample_exceeds_the_ceiling_at_any_character`.
+  - Gate keying: `gate-engine/tests/play.rs: keyed_by_the_sidechain_it_opens_on_the_key_and_stays_shut_without_one`.
+  - Lookahead declared as latency: `gate-engine: its_declared_latency_is_what_an_impulse_measures_in_every_mode` and `comp-engine: its_declared_latency_is_what_an_impulse_measures`.
+  - (b) every engine's `play.rs` has the no-allocation test.
+  - (c) `dynamics-view/tests/param_round_trip.rs`, 1 (the old count).
+- Missing:
+  - (d) no Comp, Gate or Limiter bundle, and no load, null or id test.
+  - (e) no comp face tests. Port b79^ `plugin-faces/tests/{comp_fet 5, comp_tube 6, comp_vca_eq 4, comp_lane 2}`.
+  - b79^ `tempo_sync` (8), `gui_editor` (30), `ui_limiter_gui_editor` (7) and `screenshots` (12) are not ported or rewritten as face-state tests.
+  - The limiter-ceiling test is not the one dsp.md asks for: that wants a full-scale sweep measured after a 4× true-peak estimate. Check `no_sample_exceeds_the_ceiling_at_any_character` against that, or add it.
+
+<a id="row-38"></a>
+
+### 38. `dsp/delay`
+
+**State: partly**
+
+- Evidence (ran on voyager: delay + delay-dsp + delay-engine 199 passed; delay-view with `delay-native` 7 passed):
+  - (a) `delay-dsp/tests/golden.rs`, 11 passed (50 goldens), including `block_size_does_not_change_the_output`, `reset_must_precede_update` and `no_style_blows_up_at_maximum_feedback`. The 1 restored `shifter_quality` passes.
+  - (b) `delay-engine/tests/play.rs` covers no allocation and latency by impulse. `tests/tempo.rs` (4) covers synced time at 120/60 bpm and a mid-block tempo change.
+  - (c) `delay-view/tests/param_round_trip.rs`, 6 passed (`stage_one_keeps_its_persist_keys`).
+- Missing:
+  - (d) no Delay bundle or test.
+  - (e) no delay face tests. Port the delay part of b79^ `plugin-faces/tests/delay_saturate.rs`.
+  - Named in the check but absent: `families_differ` (b79^, 1, a viz test), `tempo_sync` (7, plugin params) and `time_field`. The engine's `tempo.rs` covers the behaviour, not those tests.
+
+<a id="row-39"></a>
+
+### 39. `dsp/reverb`
+
+**State: partly**
+
+- Evidence (ran on voyager: reverb + reverb-dsp + reverb-engine 216 passed, **1 failed**, 1 ignored; reverb-view with `reverb-native,reverb-ui` 11 passed):
+  - (a) `reverb-dsp/tests/golden.rs`, 8 passed (55 orphan goldens plus the 3 live halls, `no_algorithm_runs_away_at_maximum_decay`).
+  - Restored: `pattern_lanes` 3 passed. Its fix is done (`trigger.division`, not `sync_index`).
+  - Also restored and passing: `true_stereo` 3, `ir_metrics` 2 (+1 ignored, as old), `stability` 34, `conv_mod` 9, `impulse_params` 11, `engine_params` 8, `generator_params` 7, `voice_params` 8, `cloud_character` 2, and the 9 old `tests/it` (`reverb` 3, `reverb_block` 3, `reverb_keyed` 2, `reverb_reset` 1).
+  - (b) `reverb-engine/tests/play.rs`, 9 passed, including `sweeping_every_parameter_of_every_profile_while_it_plays_allocates_nothing` and latency by impulse.
+  - (c) `reverb-view/tests/param_round_trip.rs`, 7 passed (`a_pre_stack_session_loads_into_stage_one`).
+  - (e) partly: `reverb-view/tests/faces.rs`, 3 passed.
+- Missing:
+  - **Fails on voyager:** `reverb-dsp/tests/in_place.rs: a_fresh_chain_at_each_setting_plays_what_it_played_before_the_change`. Every hall/room hash in `tests/golden/in_place.txt` differs (exact FNV hashes, presumably recorded on x86_64 Linux). Give it the harness's tolerance, or record it per platform.
+  - `ir_samples` (2) still passes vacuously: there is no `ir_samples/` folder, so it prints "skipping" and returns. Give the IRs an `assets.txt` entry and make a missing set fail.
+  - (d) no Reverb bundle or test.
+  - (e) port b79^ `plugin-faces/tests/{reverb_modulation 7 (reverb part), verb_480 4}`. Add the face lint, binding and byte-identical regeneration tests.
+  - Not ported: b79^ `families_differ` 1, `tempo_sync` 5 (4 names missing), `presets` 1, `knob_readouts` 3, `ir_browser` 2, `screenshots`.
+
+<a id="row-40"></a>
+
+### 40. `dsp/saturation`
+
+**State: partly**
+
+- Evidence (ran on voyager: saturation + saturation-dsp + saturation-engine 90 passed, 1 ignored as old; saturation-view with `saturate-native` 7 passed):
+  - (a) `saturation-dsp/tests/golden.rs`, 10 passed (48 goldens), including `the_emphasis_pair_holds_its_reference_and_stays_invertible`.
+  - The 23 restored: `bluebox` 12, `bluebox_no_alloc` 1, `deluxe` 6, `gain_comp` 2 (+`deviation_table` ignored, as old), `shaper_contract` 2.
+  - (b) `saturation-engine/tests/play.rs: its_declared_latency_is_what_an_impulse_measures_on_every_profile` and the no-allocation tests.
+  - (c) `saturation-view/tests/param_round_trip.rs`, 6 passed.
+- Missing:
+  - (d) no Saturate bundle or test.
+  - (e) port the saturate part of b79^ `plugin-faces/tests/delay_saturate.rs`. Add the face lint and regeneration tests.
+  - Not ported: b79^ `emphasis_eq` 2 (dioxus), `sat_viz` 3, `knob_readouts` 2, `screenshots`.
+
+<a id="row-41"></a>
+
+### 41. `dsp/modulation`
+
+**State: partly**
+
+- Evidence (ran on voyager: modulation + modulation-dsp + modulation-engine 100 passed; modulation-view with `modulation-native` 1 passed):
+  - `modulation-dsp` 76 inline, including `engines_sound_different` and `different_engines_produce_different_output`.
+  - (b) `modulation-engine/tests/play.rs` (8: no allocation, latency by impulse). `tests/tempo.rs` 4.
+- Missing:
+  - Golden renders per engine × effect type (9 engines × chorus/flanger/vibrato, plus trem and wah), recorded from the old code first: none exist.
+  - 41 of b79^'s 117 modulation test names are absent. These are b79^ `src/profiles/mod.rs`'s ~20 profile tests (e.g. `every_chorus_engine_is_reachable`, `every_flanger_is_fed_back`, `vibrato_is_the_only_wet_only_circuit`, `no_knob_position_puts_a_chain_out_of_range`, `switching_profiles_does_not_inherit_the_last_ones_feedback`) and the ui/faces/viz/pattern/params tests. Port the profile ones.
+  - `tests/engines_differ.rs` (4, viz) not ported.
+  - (c) no parse-what-it-prints round-trip test (modulation-view has only `parameters.rs`).
+  - (d) no Modulation bundle or test.
+  - (e) no face tests (b79^ `reverb_modulation.rs`, the modulation part).
+
+<a id="row-42"></a>
+
+### 42. `dsp/pitch` (+ tune, unison)
+
+**State: partly**
+
+- Evidence (ran on voyager: pitch + pitch-dsp + pitch-engine + unison + unison-engine 119 passed, 3 ignored):
+  - All 70 of b79^ pitch's test names are present: `comparison` 7 (+2 ignored listening aids), `psola_accuracy` 1 (+1 ignored report), 86 inline.
+  - (b) `pitch-engine/tests/play.rs: its_declared_latency_is_what_an_impulse_measures_for_every_engine`, `psola_follows_a_falling_voice_without_allocating`. `unison-engine/tests/play.rs` 5.
+  - Tune's detection: `pitch-detection-dsp` `tests/{detect 6, dna 3, tracker 2}` + 5 inline pass.
+- Missing:
+  - Latency by impulse only covers the engine's 4 shifters (PSOLA, WSOLA, granular, spectral). Divider, PLL, Rubber Band, allpass shift and PolyOctave have no measured-latency test.
+  - The `rubberband` feature has no test that fails CI when the library is expected and missing.
+  - Tune: no `tune` engine (no `fts:tune`) and no processor test. WORLD `render` is behind the `render` feature and was not run.
+  - b79^ `basic_pitch_probe.rs: dump_model_io` not ported.
+  - (c) no parse-what-it-prints test for pitch, unison or tune.
+  - (d) no Pitch, Unison or Tune bundles.
+
+<a id="row-43"></a>
+
+### 43. `dsp/vocal-leveling` (+ editing lanes)
+
+**State: partly**
+
+- Evidence (ran on voyager): `vocal-leveling-dsp` 15 inline + `tests/envelope.rs` 40 + `tests/pipeline.rs` 3 = the 58 b79^ tests, all names present. `vocal-leveling` contract 14 passed (actions, refusals, `the_parameters_keep_their_rule_and_start_where_a_request_does`). ACTION-SERVED.md lines 519-523: `vocal_leveling.*` applied to the document.
+- Missing:
+  - (b) no `vocal-leveling-engine`: no real-time processor, so no no-allocation or latency test for the rider, gate, de-esser and de-breather.
+  - `level::stored` JSON round trip with today's format: no test (`vocal-leveling-dsp/src/stored.rs` has none).
+  - (d) no Level bundle.
+- A test would close: the stored round trip, an old project's stored-lanes JSON parsed and re-serialised byte-equal.
+
+<a id="row-44"></a>
+
+### 44. `dsp/mic-modeling`
+
+**State: partly**
+
+- Evidence (ran on voyager, with the private models present at `~/.local/share/fts/mic-models/48000/LD-47K.micm`):
+  - `mic-modeling-dsp` `tests/mic.rs` 4 (the 4 current, including `ld47k_renders_as_recorded`), `divide` 1, `engine` 6.
+  - `mic-modeling-engine` `play.rs` 8 (no allocation, latency by impulse, `with_no_model_there_is_no_mic_and_a_missing_one_plays_as_the_default`) and `golden.rs` 1 (`ld47k_renders_as_recorded_through_the_engine`).
+  - (c) `mic-modeling-view` (`mic-ui`): `param_round_trip` 1 + `parameters` 1.
+- Missing:
+  - **The golden still returns, not fails, when the models are missing** (`mic-modeling-dsp/tests/mic.rs:88-90`, `mic-modeling-engine/tests/golden.rs:23-25`).
+  - No `assets.txt` entry for the `.micm` set.
+  - (d) no Mic bundle.
+  - (e) no mic face test (b79^ `gui_editor` not rewritten).
+
+<a id="row-45"></a>
+
+### 45. `dsp/drum-trigger`
+
+**State: partly**
+
+- Evidence (ran on voyager): `drum-trigger-dsp` 30 inline + `trigger` 21 + `greenfield_compat` 7. `drum_material` has 6 tests, all ignored because they need the private RomanStyx_SevenFeel WAVs. 63 of b79^'s 68 names are present; the 5 absent are `ui/trigger_waveform_svg.rs` drawing tests.
+  - (b) and the latency check: `drum-trigger-engine/tests/play.rs` (8), `it_finds_what_the_dsp_finds_called_directly_and_its_sound_passes_through_late_by_its_latency` and `its_declared_latency_is_what_an_impulse_measures`.
+  - drum-trigger-view (`trigger-native`): `parameters` 1.
+- Missing:
+  - No test that the MIDI note lands at the onset sample ± detector latency on the engine's `midi` out. The engine test compares hits with the dsp and does not check the note's frame.
+  - `drum_material` (6) only runs with private WAVs on one person's Downloads folder: give them an asset entry or mark them as unverified.
+  - (c) no parse-what-it-prints test.
+  - (d) no Trigger bundle.
+  - (e) drum-trigger-view has no face, and the b79^ waveform tests (5) and `gui_editor` are not ported.
+
+<a id="row-46"></a>
+
+### 46. `dsp/alignment`
+
+**State: done**
+
+- Evidence: `features/dsp/alignment/alignment-dsp`, `tests/align.rs` (21 tests, all 20 b79^ `tests/align.rs` names present). Ran on voyager: alignment-dsp 21 passed, alignment 2 passed.
+
+<a id="row-47"></a>
+
+### 47. `dsp/multiband`
+
+**State: partly**
+
+- Evidence: `features/dsp/multiband/multiband-dsp` has b79^'s 5 tests (`identity_processing_sums_flat`, `bands_isolate_their_ranges`, `single_band_is_directly_processed`, `solo_and_gain_apply_per_band`, `per_band_processing_stays_in_its_lane`). Ran on voyager: 5 passed. `multiband` contract 2 passed.
+- Missing:
+  - The new check is not written: an N-band split of white noise summing to the input within 1e-9. `identity_processing_sums_flat` uses sines at 6 frequencies with a 0.1 dB tolerance.
+- A test would close: that noise-sum test in `multiband-dsp`.
+
+<a id="row-48"></a>
+
+### 48. `dsp/transient`
+
+**State: done**
+
+- Evidence (ran on voyager):
+  - `transient-dsp`'s 3 inline tests, 6985's `at_zero_it_is_a_null`, `attack_and_sustain_shape_their_own_part_at_any_level` and `keyed_it_shapes_only_after_its_hits` (3 passed), plus `tests/contract.rs` 1.
+  - (b) `transient-engine/tests/play.rs` 8 passed: `its_declared_latency_is_what_an_impulse_measures`, `processing_allocates_nothing_while_another_thread_changes_its_parameters`, `no_parameter_allocates_on_the_audio_thread`, `at_its_defaults_it_is_a_null`.
+
+<a id="row-49"></a>
+
+### 49. `dsp/spectrum-analyzer`
+
+**State: partly**
+
+- Evidence: the analyser moved inside `eq-dsp/src/analyzer/` (its inline tests are part of eq-dsp's 223 passed on voyager).
+  - `analyzer.rs: sine_shows_peak_at_its_bin` checks that a 1 kHz sine's loudest bin is within 50 Hz.
+  - `sharing.rs: publish_then_read_across_handles` checks that what A publishes, B reads.
+- Missing:
+  - The check's level part: the peak within 0.5 dB of the sine's level. No test asserts level.
+  - Sharing is tested on the registry, not analyser instance A delivering to analyser instance B.
+  - Not merged into one implementation: the spectrum code is in four places (`eq-dsp/src/analyzer`, `dsp-core/src/meter`, `plugin-core/src/meters`, `fts-audio-ui/src/meters`).
+- A test would close: the sine at f within 0.5 dB, at several f, plus two `Analyzer`s sharing one id.
+
+<a id="row-50"></a>
+
+### 50. `dsp/analysis` (hits, pitch-detect, analyzer kit)
+
+**State: partly**
+
+- Evidence (ran on voyager: analysis + analysis-dsp + hits-dsp + pitch-detection-dsp 103 passed, 1 ignored):
+  - `analysis-dsp` 70: all 70 b79^ analyzer names. The null tests are `analysis-dsp/src/null.rs` (`identical_signals_null_perfectly`, `latency_alignment_restores_a_null`, `a_silent_reference_with_a_noisy_candidate_fails_rather_than_passing`, …).
+  - `hits-dsp`: 12 inline + `settings` 1. `unbreakable.rs: against_the_triggers` is ignored and needs Unbreakable's media.
+  - `pitch-detection-dsp`: detect 6, dna 3, tracker 2, inline 5.
+- Missing:
+  - hits: 6 b79^ names are absent (`finds_hits_where_they_were_put`, `silence_produces_nothing`, `dynamics_follow_the_arrangement`, …). They test b79^ `hits/src/detect/mod.rs`, which was gone before 6985. The row's "hits 19" can't all be met, so the owner should restate it against 6985's hits.
+  - The ignored Unbreakable test needs a run with the media.
+  - tune: `basic_pitch_probe.rs: dump_model_io` not ported.
+  - ONNX: no test behind an `onnx` feature with sha-checked models, and no job that has them.
+  - The rhythm-bench onset F-measure (20/50 ms) is not recorded as a bench with a bound.
+
+<a id="row-51"></a>
+
+### 51. `dsp/metering` *
+
+**State: partly**
+
+- Evidence:
+  - `dsp-core/tests/loudness.rs`, 19 passed on voyager (kept).
+  - The dsp-core meters (`src/meter/`) are in its 152 inline tests.
+  - An engine-side meter exists, `features/engine/graph/strip-meter` (`tests/meter.rs`: `a_sine_at_minus_6_db_reads_its_peak_and_rms`, …; not run by me). It is a strip peak/RMS meter, not the meter plug-in's LUFS/K/phase set.
+- Missing:
+  - (b) no processor for the meter plug-in's meters (LUFS, K, phase, true peak) with a no-allocation and latency test.
+  - (d) no Meter bundle, so "meter plugin bundle loads" can't be checked.
+
+<a id="row-52"></a>
+
+### 52. `dsp/stretch`
+
+**State: partly**
+
+- Evidence: `features/dsp/stretch/stretch-dsp` holds all 11 b79^ names: `quality.rs` 8 (`unstretched_it_is_the_input_from_the_first_sample`, `the_output_does_not_depend_on_block_size`, …), `no_alloc.rs` 1 (`seeking_and_rendering_allocate_nothing`), 3 inline from `map.rs`. Ran on voyager: 12 passed.
+- Missing:
+  - There is no `stretch` contract crate, so there is no conformance suite on it. The checks it would hold: ratio 1 = identity ≤1e-6 after declared latency; duration = input × ratio ± 1 block; no allocation, run by every engine.
+  - `stretch-wsola`'s duplicate is gone: confirmed absent.
+
+<a id="row-53"></a>
+
+### 53. `apps/fx-plugins`
+
+**State: not started**
+
+- Evidence: there is no `apps/fx-plugins` (`ls apps`: engine, keyflow-lsp, kf, showcase, studio, studio-assembly, studio-engine, view-bench, view-bench-join), and no `bundler.toml` anywhere in the tree.
+  - No FTS effect is exported as CLAP or VST3. The only CLAP bundles built are the host's test plug-ins (`features/engine/plugin-hosting/test-plugins/plugins/{gain_delay,latency,synth,crash}.rs`).
+  - Effects exist only in-process as `fts:<family>` ids (`apps/studio-engine/src/effects.rs`).
+  - The plug-in id choice (REPORT.md "Which plug-in id wins") is still open.
+- Missing:
+  - A bundle per effect, and a test that the bundle list equals today's `bundler.toml` (15 + Tune).
+  - The plug-in shell itself. `features/engine/plugin-hosting/plugin-core` and `plugin-editor` exist, but nothing builds a bundle.
+
+Tally: done 2, partly 16, not started 1, not carried 0, rebuilt new 0
+
+## Rows 54 to 77 (instruments, music, lighting)
+
+Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). The tests were run on voyager with `direnv exec . cargo test -p <crates>` in three runs (lighting, music, instruments and signal); the counts below are what those runs printed, doc tests included. Old code is from `6985ad98f`, and the cut tests are from `b79cf3475^`.
+
+<a id="row-54"></a>
+
+### 54. `instruments/shared` (rig, rig-view, rig-engine, FTS Signal CLAP)
+
+**State: partly**
+
+- Evidence:
+  - `features/signal/chain/signal-dsp` has all 67 of signal-core's tests by file: `tests/core.rs` 17, `ports.rs` 11, `offline.rs` 10, `block_ports.rs` 3, `keyed_reverb.rs` 2, `keyed_dyn_eq.rs` 1, `rescue_eq.rs` 1, `transient.rs` 1. The crate also adds `legacy_eq` 6, `legacy_nam` 1 and `wet_and_off` 3. On voyager, `signal-dsp` ran with **75 passed, 5 failed** and 2 ignored. The 5 failures are `tests/legacy_eq.rs` (`an_old_parametric_block_renders_as_before`, `the_faces_render_as_before`, `the_kits_band_pass_renders_as_before`, `a_macro_on_an_old_id_renders_as_before`) and `tests/legacy_nam.rs: an_old_nam_blocks_trims_play_as_before`. Each compares a render hash against a constant "taken with the old engine … at `d5479c0e5`" (commit `8ade2972`); on this Mac the hashes differ. These are the old-chain render checks, so they belong to this row.
+  - `features/signal/macros/macro-modulation`: On voyager it ran with 144 passed and 1 ignored (the check asks for 140).
+  - Old states load: `features/signal/chain/signal/tests/old_data.rs: every_old_state_loads_keeps_its_rule_and_writes_back_the_same`, `an_old_state_reads_as_the_chain_it_was`. Its four fixtures were written by `SignalState::to_blob` at `740348db8`. On voyager, `signal` ran with 42 passed and `signal-model` with 248 passed and 3 ignored.
+  - rig-engine is now `signal-engine` (`tests/play.rs`, `no_alloc.rs`, `slot.rs`, `conformance.rs`). On voyager: 11 passed.
+  - The rig view was rebuilt as `signal-view`. `tests/editor.rs` has 10 gesture tests (add from the browser, drag a block within and across lanes, a face control sets its parameter, block presets, and others). On voyager: 14 passed.
+  - The CLAP extension `com.fasttrackstudio.signal/1` is in `features/engine/plugin-hosting/clap-extensions` (`tests/roundtrip.rs`).
+- Missing:
+  - signal-clap's 13 tests are not in the tree. No function of the same name exists: `a_block_set_reaches_params_past_the_slots_and_the_comps_makeup`, `signal_revisions_are_the_chains_without_the_chain`, the 5 sleep tests (`quiet_is_under_minus_150_dbfs_on_every_channel` and the rest), `labels_read_by_phase_and_block`, `a_chain_reads_as_strips`, and others.
+  - signal-fx's 9 tests and rig-host's `tests/book.rs` 10 are not there. All 19 names from `rigs/fx`, `rigs/host` and `rigs/perform-store` are absent, for example `a_desktops_state_comes_back_as_it_went_in` and `two_devices_change_different_fields_of_one_entry_and_both_land`. REPORT says "The rig book needs the session store, which has no home yet."
+  - There are no perform-rule tests: the "Default" profile seeded with one stack per preset, `Preset · Variation` names, and duplicate names repaired as "name 2". These wait on the owner's open "rig songs and setlists" decision.
+  - No CLAP state blob corpus has been captured from the old plug-in, and no old state is rendered and nulled at ≤ −100 dBFS. `old_data.rs` checks load and write-back only.
+  - Make `tests/legacy_eq.rs` (4) and `tests/legacy_nam.rs` (1) pass on macOS, or find out whether the hashes are platform-dependent. They failed on voyager, and they are the only old-render checks in this row.
+  - The FTS Signal CLAP bundle itself (256 stable parameter slots, `FTS Signal Rig`/`FTS Bass Rig`/`FTS Kit Mic` ids) is not in the tree.
+- A test would close: rendering each `signal/tests/fixtures/*.json` state through `signal-engine` and comparing against a WAV rendered by the old `signal-core`, at ≤ −100 dBFS.
+
+<a id="row-55"></a>
+
+### 55. `instruments/sampler`
+
+**State: partly**
+
+- Evidence:
+  - `features/instruments/sampler/{sampler,sampler-bank,sampler-dsp,sampler-engine}`: On voyager: `sampler` 4, `sampler-bank` 34 passed and 0 failed (the pan test that failed in TESTS.md now passes), `sampler-dsp` 179 passed with 22 ignored, `sampler-engine` 18 passed.
+  - `sampler-bank/tests/document_player.rs` (6, the old integration file).
+  - `sampler-engine/tests/no_alloc.rs` and `real_time.rs: a_storm_of_notes_neither_allocates_nor_frees_on_the_audio_thread` count allocations, which is check item 4.
+  - `real_time.rs: the_fixed_render_is_what_it_was_to_the_bit` pins a hash recorded at `d5479c0e5`. That hash comes from the new code, not the old.
+  - `sampler-bank/tests/annotation_parity.rs` exists but only builds with `--features keyflow-orchestra`, and the orchestra is not carried.
+  - TESTS.md lists 17 `sampler-dsp` tests ignored because they need AudioHaven libraries.
+- Missing:
+  - Port `b79^` `features/sampler/tests/rt_safety.rs` (4 tests: `playing_a_note_does_not_allocate`, …). `no_alloc.rs` covers the same ground but is not the same test.
+  - Port `b79^` `apps/plugins/sampler/tests/host_sim.rs` (4: `realtime_walk_matches_offline_render_bit_exactly`, `any_start_position_is_the_full_render_sliced_at_p`, `seek_mid_piece_is_the_full_render_slice`, `stop_relocates_cleanly_and_restores_strict_live`).
+  - Port `b79^` `features/sampler/tests/live_params.rs` (3).
+  - `mirror_parity`: no file of that name exists at `b79^`. The check needs correcting.
+  - There is no old-vs-new render null (≤ −100 dBFS) for any committed spec. The check's tests for each steal policy, RR mode, CC58 token map, loop mode, starvation counter, SFZ opcode table and `.signalpack` header round trip are not identified as written.
+- A test would close: a render of `sampler-dsp/tests/fixtures/cinematic-strings.styx`-style spec through the old sampler, stored as a golden, then nulled against `sampler-engine`.
+
+<a id="row-56"></a>
+
+### 56. `instruments/amp-sim` (+ guitar/bass rigs, rig faces)
+
+**State: partly** (the fixed guitar rig is not carried, on the owner's word: "Row 56 settled (you, 2026-12-01): the amp, cab and pedal models stay, as processors inside the generic system but kept apart from it … Only the fixed guitar rig (its screen and fixed chain) is not carried.")
+
+- Evidence: `features/instruments/amp-sim/{amp-sim,amp-sim-dsp,amp-sim-engine}`. On voyager: `amp-sim` 2, `amp-sim-dsp` 24 and `amp-sim-engine` 14 passed. Named tests include `amp-sim-dsp: the_two_amps_run_in_parallel_and_blend`, `matches_direct_convolution`, `input_calibration_matches_nam_convention` and `amp-sim-engine/tests/play.rs: it_plays_what_the_amp_then_the_cabinet_play_called_directly_through_trim_changes_and_a_new_rig`, plus `no_alloc.rs`.
+- Missing:
+  - `blues-chains.txt` has no reader anywhere in the tree. That check was the fixed rig's chain builder and falls with the fixed rig. The row's check needs restating for the models alone.
+  - There is no old-vs-new render of the models on the 3 DI clips with `rig-models` captures at ≤ −100 dBFS. The DI clips are not in the tree.
+  - No patch-switch test (no gap, tails ring) has been written for a chain switch in the block system.
+  - No per-processor faces exist for the amp, cab or pedal models (`amp-sim-view` and the like). The old central guitar-rig faces (62,014 lines) are split per processor by decision, but nothing for these models is built yet.
+  - The two old tests (library moves into its book; missing phones mixer reported once) are not ported. Both belong to the fixed rig.
+- A test would close: one `.nam` from the frozen Cores in the tree on one DI clip, through `amp-sim-engine` against the old `valverig` render.
+
+<a id="row-57"></a>
+
+### 57. `instruments/neural-amps`
+
+**State: partly**
+
+- Evidence: `features/instruments/neural-amps/{nam,nam-engine,nam-library,valverig-nam}`. On voyager: `nam` 2, `nam-engine` 14, `nam-library` 30 passed (1 ignored, a tool), `valverig-nam` 0. `nam-engine/tests/{play,no_alloc,conformance}.rs`.
+- Missing:
+  - valverig's 138 tests are compiled off (`valverig-nam/Cargo.toml` `[lib] test = false`). Its `assets/` vectors were never vendored (`FTS-PATCH.md`), so 0 of 138 run.
+  - There is no NAM parity test against C++ over the 9 example models.
+  - The TONE3000 client (32 tests) is not in the tree. Only provenance fields remain in `nam-library`.
+  - No test checks that the 8 frozen Cores and every `rig-models` capture load and render bit-exact against the old build.
+  - signal-nam's new tests (catalogue round trip, chunk rewrite): `nam-library` has a catalogue. Whether its 30 tests cover both is unconfirmed, so count it as open.
+
+<a id="row-58"></a>
+
+### 58. `instruments/synth`
+
+**State: partly**
+
+- Evidence: `features/instruments/synth/{synth,synth-dsp,synth-engine}`. On voyager: `synth` 5, `synth-dsp` 56 and `synth-engine` 14 passed. The native DSP moved (`synth-dsp/src/native/*`). There are pure tests of the cutoff law (`synth: the_cutoff_travels_the_filters_exponential_scale`) and the engine `tests/{play,no_alloc,parameters,conformance}.rs`.
+- Missing:
+  - The Omnisphere import (`.prt_omn`/`.mlt_omn`) is not in the tree, so the parse of all 37,006 factory patches cannot run. It also needs the library.
+  - There is no old-vs-new render of 20 patches at ≤ −100 dBFS.
+  - The Gig Performer `.gig` reader is not in the tree, and neither is the `gig_extract` test.
+  - No LFO-shape pure test is identified by name.
+
+<a id="row-59"></a>
+
+### 59. `instruments/keys`
+
+**State: not carried**
+
+- Evidence: REPORT.md, "Instruments, decided by you (2026-12-01)": "Studio has no fixed instruments. It has a **sampler**, a **synth**, **processors**, and the **block engine** … So the keys, orchestra, fretted, drum-rig and guitar-rig code is **not carried** (PARITY rows 59, 60, 61 and the orchestra part of 62 …)."
+
+<a id="row-60"></a>
+
+### 60. `instruments/drums`
+
+**State: not carried**
+
+- Evidence: the same REPORT.md sentence (2026-12-01): "the keys, orchestra, fretted, drum-rig and guitar-rig code is **not carried** (PARITY rows 59, 60, 61 …)". Note that `features/instruments/drums/cradle-mix` (the Cradle mix reader, 1 test: `parses_mixer_strips_and_cables`) is still in the tree. REPORT says "it stays until you say".
+
+<a id="row-61"></a>
+
+### 61. `instruments/fretted`
+
+**State: not carried**
+
+- Evidence: REPORT.md (2026-12-01): "the keys, orchestra, fretted, drum-rig and guitar-rig code is **not carried** (PARITY rows 59, 60, 61 and the orchestra part of 62)".
+
+<a id="row-62"></a>
+
+### 62. `instruments/sample-libraries` (+ orchestra)
+
+**State: not started; orchestra part not carried**
+
+- Evidence: the orchestra part is not carried per REPORT.md (2026-12-01): "the keys, orchestra, fretted, drum-rig and guitar-rig code is **not carried** (PARITY rows 59, 60, 61 and the orchestra part of 62)".
+  - For the rest, nothing is in the tree. `velocity_zones_match_the_script`, `kontakt_match`, `render_css_live`, `null_suite` and `strict_db` occur nowhere in it. None of the 21 committed library specs are there either: there is only one test fixture, `sampler-dsp/tests/fixtures/cinematic-strings.styx`.
+  - The 5 library-gated tests, which must fail rather than skip, have no equivalent. The `sampler-dsp` tests that read libraries are `#[ignore]` with a reason (TESTS.md), so they skip.
+- Missing: decide what of this row is left once the orchestra is gone. The library specs (CSS, MOJO) are data for the sampler. If the owner keeps them, they need committing and `velocity_zones_match_the_script` needs porting.
+
+<a id="row-63"></a>
+
+### 63. `instruments/rig-browser`
+
+**State: partly**
+
+- Evidence: `features/instruments/rig-browser/sound-space`. On voyager: 2 passed. Tests: `engine/mod.rs: classify_and_similar_on_synthetic_hits`, `store_round_trip`.
+- Missing:
+  - There is no golden feature vector of a fixed WAV taken from the old build.
+  - No test reads an old `.space` folder (for example GGD `Space/pieces.space`, which is on airlock and not in the tree).
+  - No test checks a deterministic build with a fixed seed.
+  - The pack-header browser (signal-browser, 1,274 lines: footer scan of `.signalpack`/`.signalblock`/… with filters) has no identified port. `preset-browser` and `signal-grid` mention packs, but no test of a footer scan was found.
+- A test would close: build a space twice from `sampler-dsp/tests/fixtures` WAVs with a fixed seed and assert the same `features.bin`.
+
+<a id="row-64"></a>
+
+### 64. `music/keyflow`
+
+**State: partly**
+
+- Evidence: `features/music/keyflow/keyflow-lang` ran on voyager with 681 passed, 0 failed and 24 ignored (ignores listed with reasons in TESTS.md), and `chord-chart` with 884 passed and 9 ignored. The facade's end-to-end tests moved: every `#[test]` name in the old `crates/studio-core/music/keyflow/tests` (287 distinct names) exists in `features/music` except the 5 in `026_rpp_import.rs`. `golden_round_trip.rs` is there with its `KNOWN_GAPS` list.
+- Missing:
+  - Port `6985ad98f:crates/studio-core/music/keyflow/tests/026_rpp_import.rs` (5 tests: `test_parse_vienna_rpp`, `test_vienna_rpp_to_chart_text`, `test_vienna_rpp_to_midi_file`, `test_vienna_rpp_to_pdf`, `test_chord_detection_voicings`). It waits on the REAPER reader in `project/import`.
+  - There are no tests over the guide and appendix examples (each `kf` block in `docs/imported/keyflow/docs` parses with no diagnostics). Nothing in `features/music` reads them.
+  - The chordsheet-compat corpus is an `#[ignore]` diagnostic (`chordsheet_corpus.rs`: "3 of 204 charts do not round-trip yet"). It is not held as a passing bound.
+  - Nobody has diffed `KNOWN_GAPS` against the old list to confirm "no additions".
+- A test would close: `KNOWN_GAPS` compared against the old file's list, which is one assertion.
+
+<a id="row-65"></a>
+
+### 65. `music/chord-charts` (+ chord-chart-view)
+
+**State: partly**
+
+- Evidence:
+  - `chord-chart` ran on voyager with 884 passed and 9 ignored (proto chart and chord tests).
+  - `keyflow-lang/tests/edit_vault.rs` is there (the old 29-fixture vault suite) and passed in the 681.
+  - `chord-chart-view` ran with 26 passed and 1 ignored. It is the editor's `.kf` fences, highlighting and diagnostics.
+  - `chart-apply`, `chart-reader`, `chart-midi` and `song-chart` are new: the chart as MIDI and as document state. `CHARTS.md` records 15 of 15 of the owner's charts round-tripping.
+  - The actions `song_chart.set_chart`/`clear_chart` and `read.get_chart`/`get_chart_at` are in ACTION-SERVED.md (lines 517-518, 684-685). coverage.tsv has `CHART_APPLY`, `SESSION_CHART` and `SESSION_CHART_AT` covered.
+- Missing:
+  - The view's 100 tests: only the editor part has counterparts (26 against `editor-keyflow`'s 41). The chart on screen (`keyflow-ui` 23 tests) and the extension (31 tests) have no counterpart. The owner put "the chart and chart editing" next in the showcase order, so the view is still to be built.
+  - `OP_ACTIONS` does not exist in the tree.
+  - None of the 32 `KEYFLOW_*` action ids are in the action table or coverage.tsv (`grep -c KEYFLOW_ coverage.tsv` = 0).
+  - Not confirmed: that `edit_vault` writes every unchanged bar back byte-identical, and that each edit action has a per-refusal test.
+
+<a id="row-66"></a>
+
+### 66. `music/engraving`
+
+**State: partly**
+
+- Evidence: `features/music/engraving/engraver` ran on voyager with 945 passed, 0 failed and 40 ignored. The 5 PNG goldens are in `tests/golden/{chart_theme,playback_cursor}` and passed (`chart_theme.rs`, `playback_cursor.rs`). The 11 corpus tests are ignored for the commercial corpus, with reasons in TESTS.md.
+- Missing:
+  - The SVG goldens (one per `keyflow-lang/tests/fixtures` chart, rendered by the old engraver and compared as text with ids stripped) are not made. REPORT says so too.
+  - There is no PDF page count and size check per fixture.
+  - The 40 ignored tests against the old run's 17 ignored are not reconciled. Part of the difference may be the diagnostics and benchmarks counted differently; that is unconfirmed.
+
+<a id="row-67"></a>
+
+### 67. `music/finale-import` (+ score, pdfscore)
+
+**State: partly**
+
+- Evidence: `features/music/finale-import/finale-import` ran on voyager with 39 passed and 1 ignored (`lord_of_the_fight_inventory_round_trips`, which needs the commercial corpus).
+- Missing:
+  - No real `.musx` and no `.mxl` files are committed, and none are in `assets.txt` (table 4 #2). The old `kf parts` PDF/SVG renders of them do not exist, so the "same system breaks per page" check cannot run.
+  - Tests that pass silently when `$HOME/.fts-scratch/...` files are missing must be made to fail. None was identified as changed.
+
+<a id="row-68"></a>
+
+### 68. `music/lyrics` (+ lyrics-view)
+
+**State: partly**
+
+- Evidence:
+  - All ran on voyager: `lyric-alignment` 30 passed (sync 30), `lyrics` 8 passed (`tests/lyrics.rs`: `from_lrc_places_lines_at_the_offset_and_holds_the_last_to_the_end`, `slides_take_lines_per_slide_and_never_cross_a_section`, …), `lyrics-view` 4 passed (lyrics-ui 4).
+  - `keyflow-lang/tests/lrc_lyric_lane.rs` is there (lrc_lyric_lane 10).
+  - `chord-chart/tests/lrc.rs` has 5 `#[test]`.
+- Missing:
+  - lrc has 5 tests where the check says 6. Find the sixth, or correct the count.
+  - The new layer tests built from `lanterns.lrc` (line count, section split, slides of `SLIDE_LINES`) do not exist. `lyrics.rs` uses lines written inline and never reads `lanterns.lrc`.
+  - The ignored alignment test on a fixed short WAV, with words within 50 ms, does not exist.
+
+<a id="row-69"></a>
+
+### 69. `music/chart-analysis`
+
+**State: partly**
+
+- Evidence: the MIDI import is inside `keyflow-lang`. `tests/021_midi_import_thriller.rs`, `022_midi_import_thriller_v3.rs` and `024_midi_import_movin_out.rs` pass in the 681. The `.mid` fixtures are in `keyflow-lang/tests/fixtures`. There was never a `023` (not in old `6985ad98f` either).
+- Missing:
+  - The produced `.kf` text is not checked byte-equal to the old output. No golden written by the old build exists.
+  - Not confirmed: whether all 32 midi tests (6 ignored in old) are present.
+  - `keyflow-daw-analysis` (339 lines, chord detection over the daw client) has no port.
+
+<a id="row-70"></a>
+
+### 70. `lighting/fixtures` (+ light-beams maths)
+
+**State: partly**
+
+- Evidence, all from the lighting run on voyager:
+  - `features/lighting/fixtures/light-fixture`: 27 unit tests plus `tests/library_covers_the_venues.rs` 3 (`every_document_yields_a_channel_map`, `every_venue_fixture_resolves_to_a_fixture_type`) = 30, which is fixture 30.
+  - `light-beams`: 20 passed, which is `math.rs`'s 20.
+  - `fixture` (the contract): 9 passed.
+- Missing:
+  - There is no golden of each `data/fixtures` file's channel map from the old code. The test checks that a map is produced, not that it equals the old one. REPORT records one deliberate change, the mini gobo head's DMX byte 71, which must be an expected difference in that golden.
+  - Of beams' 51 tests, 20 are here. `beam.rs` 4, `gobo.rs` 5, `quality.rs` 7, `render.rs` 2, `tests/wesl_matches_rust.rs` 4 and the truss example's 9 are the render side and belong with stage-viz (row 77), which has not started.
+- A test would close: dump each of the 19 `data/fixtures/*.json` channel maps from the old `ignition-fixture` into a golden and compare.
+
+<a id="row-71"></a>
+
+### 71. `lighting/fixture-profiles`
+
+**State: partly**
+
+- Evidence: `features/lighting/fixture-profiles/gdtf` (vendored). It ran on voyager with 6 passed plus 1 doc test (3 doc tests ignored).
+- Missing:
+  - No `.gdtf` file is in the tree. `lighting-data/data/gdtf` holds only `aliases.json`, where the old tree had 32 files (8.8 MB), plus `viz/assets/gdtf-samples`. They probably belong in `studio-assets`/`assets.txt` because of their size.
+  - There is no test that every `.gdtf` loads, and none that each DMX mode gives the old channel map.
+  - The viz-side importers `gdtf_import.rs` and `ofl_import.rs` have no port.
+
+<a id="row-72"></a>
+
+### 72. `lighting/patch`
+
+**State: partly**
+
+- Evidence: `features/lighting/patch/light-patch` ran on voyager with 56 passed (rig 56). `patch` (the contract) ran with 18 passed. Its actions (`patch.*`, 19 names) are applied to the document (ACTION-SERVED.md lines 239-257).
+- Missing:
+  - There is no venue round-trip test. The old one was viz `venue_round_trip`, and no test loads and writes back `data/venues/{norco,riverside,room138-cbu}`.
+  - The 9 unverified `patch.md` requirements have no tests. The spec files (`patch.md` and the rest) are not in the rewrite.
+  - 13 `patch.*` `r[verify]` ids from the old code are absent in the rewrite: `patch.address`, `conflict`, `derived-groups`, `insert`, `multipatch`, `new-venue`, `occupancy`, `orientation-is-whole`, `pick`, `unpatched`, `venue-layer`, `venue-layer.optional`, `writes-the-venue`.
+  - `show.set_library` and `patch.set_bindings` are specified in `features/lighting/WIRING.md` but not wired.
+
+<a id="row-73"></a>
+
+### 73. `lighting/effects` (colour, effects)
+
+**State: partly**
+
+- Evidence: on voyager, `light-colour` 19 passed and `light-effects` 48 + `tests/across_layers.rs` 1 = 49 passed. No `color.*` or `effects.*` `r[verify]` id from the old code is missing in the rewrite (compared below under row 74).
+- Missing:
+  - The frame golden from the detail's check does not exist: all 139 effects and 12 bundles, cooked on Norco at 120 bpm and sampled at 40 Hz for 8 bars by the old code, compared byte for byte.
+- A test would close: the per-effect golden above. The real-time evaluator (`show_cook::live::Lights`) can produce the new side.
+
+<a id="row-74"></a>
+
+### 74. `lighting/shows` (+ programmer, authoring)
+
+**State: partly**
+
+- Evidence, from the lighting run on voyager:
+  - `light-show`: 343 + 1 = 344 passed, which covers show 342.
+  - `light-playback`: 24 + 1 = 25 passed (playback 25).
+  - The old core's 20 tests are in `light-show-authoring/tests/{portability 8, profile_binding 4, show_cue_list 2, show_is_portable 3, show_triggers 3}`, all passed. `profile_binding` now reads `lighting_data::root()/data/venues`, which exists, so the path bug is gone.
+  - `light-show-authoring` src: 15 passed, 1 ignored (needs a private `.RPP`). `song-map`: 10 passed.
+  - The player is new and evaluates in real time, as the owner decided (REPORT, 2026-12-02: "I don't want to have to bake the entire lighting performance; it should be in real time."). It is merged as `3e25f8de`/`ff349c68` ("nothing cooked"):
+    - `show-engine/tests/play.rs: the_live_show_plays_the_old_runtimes_frames_exactly` (800 frames of Bye Bye Bye at Norco, at block 256, inline and ticked);
+    - `a_seek_lands_on_the_played_frame_and_a_stop_holds_it`;
+    - `edit.rs: an_edit_near_the_playhead_is_in_the_next_frame_evaluated`;
+    - `no_alloc.rs: the_evaluator_allocates_nothing_while_the_show_is_edited_and_played_by_hand`;
+    - `show-cook/tests/live.rs: every_frame_evaluated_live_is_the_old_runtimes` (3,600 frames) and `a_frame_out_of_order_is_the_played_frame`.
+    - Altogether `show-engine` had 19 integration tests pass, `show-cook` 8, `show-player` 4 and `show` 14.
+- Missing:
+  - The spec-id parity is not met. Old `r[verify]` ids (460 distinct in `crates/studio-engine/lighting` and `views/lighting`) are compared against the rewrite's `features`/`apps` (516 distinct). 81 are missing:
+    - song 16 (`song.chart*`, `song.map.*`, `song.transport.follow`, `song.transport.position-per-frame`, `song.camera-cuts`, `song.hits.detection-is-a-draft`);
+    - files 5 (`files.venue*`, `files.vocabulary`);
+    - triggers 2 (`triggers.from-the-chart`, `triggers.transient-class`);
+    - playback 1 (`playback.clamp-at-output`);
+    - studio 20 (screens), viz 23 and canvas 1 (stage-viz, row 77), patch 13 (row 72).
+    - `tools/spec_coverage.py` and the spec `.md` files are not in the rewrite.
+  - The golden over whole shows is not there. The "old runtime" in the tests above is the moved cook (`ListPlayer`) kept as an oracle, on Bye Bye Bye only. `jt-recital.ig-show` and `sunday.ig-show` are not played through every song against frames from the old build. `lighting-data/data/songs` holds only Bye Bye Bye; the old tree had 23 song files, including `jt-recital/*`.
+  - Of daw's 60 tests, about 20 are here (`light-show-authoring` src 16, `song-map` 10, some overlap). `authorshow` (14), `reaper.rs` (5), `ableton.rs` (3) and the clock decoders (now `session/transport-link`, another row) are not counted here.
+  - `show.set_library` and `patch.set_bindings` are not wired (`features/lighting/WIRING.md` §1). ACTION-SERVED.md marks the `show.*` actions (lines 258-288) as "changes, document" with no "heard or seen" test listed.
+  - live-ui 69: not kept. It is a screen, and most old screens are rebuilt rather than ported (REPORT, 2026-12-02).
+
+<a id="row-75"></a>
+
+### 75. `lighting/dmx-out`
+
+**State: done**
+
+- Evidence:
+  - `features/lighting/dmx-out/dmx-artnet` ran on voyager with 18 passed (dmx 18) plus `tests/conformance.rs` 7. Among them:
+    - `sacn.rs: data_packet_is_byte_exact_against_the_spec_layout`, `terminate_packet_sets_the_stream_terminated_bit`;
+    - `artnet.rs: art_dmx_is_byte_exact_against_the_spec_layout`;
+    - `lib.rs: rate_limiter_caps_at_44_hz_and_keeps_alive_at_1_hz` and `a_change_that_arrived_too_soon_is_not_lost_when_the_frame_reverts`, both on explicit timestamps (no wall clock);
+    - `what_is_sent_on_loopback_is_what_the_receiver_parses_and_what_the_sink_saw`.
+  - The packet code is the old encoder: `diff` of `6985ad98f:crates/studio-engine/lighting/dmx/src/{sacn,artnet}.rs` against the rewrite's differs only in formatting (line wrapping).
+  - Also ran: `dmx-encode` 5 + 19 (`the_norco_venue_encodes_as_it_does_today`, `real_fixtures_encode_as_they_do_today`), `dmx-out` 7, `dmx-outlet` 6.
+- A test would close (to harden it, not to finish it): a stored byte golden from the old build for one fixed frame, instead of relying on the code being unchanged.
+
+<a id="row-76"></a>
+
+### 76. `lighting/daslight`
+
+**State: done**
+
+- Evidence: `features/lighting/daslight/daslight` ran on voyager with 31 + `tests/roundtrip.rs` 4 = 35 passed (old: 32). `roundtrip.rs` runs on `tests/data/mobile-lighting.dvc`:
+  - `reads_the_mobile_rig` (read);
+  - `an_unchanged_patch_writes_back_the_same`, `the_whole_file_round_trips` (write);
+  - `scene_data_matches_the_desk`.
+
+<a id="row-77"></a>
+
+### 77. `apps/stage-viz`
+
+**State: not started**
+
+- Evidence: there is no viz, pane, Bevy or `bevy_pbr` crate (`rg -il bevy -g Cargo.toml` finds nothing) and no `IGNITION_*` action id in the tree. The sACN/Art-Net receive side exists in `dmx-artnet` (its parser and loopback), but nothing renders it. REPORT's "most of the screens … not ported: a better version gets built instead" (2026-12-02) does not name the stage.
+- Missing: everything in the check: viz 267, pane 12, bevy_pbr 4, ignition 37, the 68 `IGNITION_*` ids, receiving Art-Net/sACN only, and beams' render-side 31 tests (row 70).
+
+Tally: done 2, partly 17, not started 2, not carried 3, rebuilt new 0
