@@ -85,7 +85,10 @@ Still open:
    once; each refusal typed (no pass, wrong pass, another user, a folder
    others can read); and a launcher per session folder (a second Studio on a
    hosted folder joins it, a dead host's lock is taken over, closing the host
-   closes the session). Still missing: the websocket and iroh carriers, the
+   closes the session). Since (`rw/joiner`): a joined window finds the
+   session's media in the host's folder (the same waveforms, asserted in
+   G4), and two Studios started on one folder at once open it once (the
+   lock is taken before the folder opens). Still missing: the websocket and iroh carriers, the
    old gate's 4 tests (they test those), `--stop`/`--status`/`--reopen` and
    the engine registry ([rows 81](parity/walk.md#row-81),
    [90](parity/walk.md#row-90)).
@@ -94,11 +97,21 @@ Still open:
    seed over 8 MiB in parts (today it never arrives), the presence
    throttle, the lineage check, crop. The shallow-copy fault is fixed
    ([row 78](parity/walk.md#row-78)).
-8. **What one window shows the other can't share**: 20 `timeline.*` and
-   `arrangement.*` actions (selection, time selection, razor, zoom, snap, edit
-   cursor) are "not served: a window" ([row 19](parity/walk.md#row-19)).
-9. **Saving back and other DAWs' projects**: no RPP writer (MIX_EXPORT not
-   served, `template.rpp` and Unbreakable byte-identical saves untested);
+8. **What one window shows the other: decided and served** (`rw/joiner`):
+   of the 20 `timeline.*` and `arrangement.*` actions, 9 are a person's
+   presence (edit cursor, time selection, loop range, selection, razor):
+   windows send them to the others, and the engine now serves them too for
+   a front end with no window, as that person's presence; 11 are a
+   window's own (zoom, scroll, folds, heights, lanes shown, snap, follow,
+   the item style and page) and never leave it: the engine says so, typed
+   (`windows_own`), and ACTION-SERVED.md says "a window's own". Tested: a
+   second window sees all of the other's presence and nothing of their
+   view ([row 19](parity/walk.md#row-19)).
+9. **Saving back and other DAWs' projects**: a first RPP writer
+   (`rw/joiner`, `project-to-rpp`: tempo, marks, tracks in folders, strips,
+   audio items; the rest listed) and MIX_EXPORT served; the six session
+   fixtures round-trip. Not yet: effects, envelopes, sends, MIDI, takes,
+   lanes in the text, and `template.rpp` and Unbreakable byte-identical saves;
    Ableton, Pro Tools, AAF and DAWproject convert only to RPP text and no app
    uses `project-conversion` ([rows 14](parity/walk.md#row-14),
    [17](parity/walk.md#row-17)).
