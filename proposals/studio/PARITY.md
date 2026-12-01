@@ -55,10 +55,12 @@ Still open:
    edit in one and see it in the other: today these are separate tests on
    separate projects, and play and the playhead aren't asserted
    ([G4](parity/walk.md#g4)).
-2. **Play isn't reliable yet**: "about 1 in 20 transport actions sent to a
-   fresh offline engine never apply" (REPORT) is open, and the old transport
-   tests (`transport_engine` 21, `locate_pdc` 8, soft clock, declicked locate)
-   aren't ported ([row 1](parity/walk.md#row-1)).
+2. **The transport isn't held to all its old tests**: `transport_engine` (21)
+   and `locate_pdc` (8) are ported (24 pass or are ignored as not built:
+   varispeed, the soft clock, cancelling a seek, the locate declick,
+   render-ahead); the cursor's 17 and the bar's presses aren't. (The lost
+   transport action of REPORT was fixed by architect's `lean-transport-fix`.)
+   ([row 1](parity/walk.md#row-1)).
 3. **Existing songs don't open**: nothing reads any old on-disk format
    (one-file `.session`, the `.session` + `.fts-session` pair, ARCHDOC, the
    Styx folder), and there is no migration test ([row 13](parity/walk.md#row-13)).

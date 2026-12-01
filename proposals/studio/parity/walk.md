@@ -25,6 +25,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `dc4d9662`, `d8b0ec38`): the old `transport_engine` suite (21) is ported, each test to the crate that does the work now: `time` `tests/old_transport_clock.rs` 3 pass; `tempo-map` `tests/old_transport_tempo_map.rs` 7 pass, 1 ignored; `transport-engine` `tests/old_transport_engine.rs` 7 pass, 3 ignored. Ignored as not built: `varispeed_doubles_advance` and `static_map_varispeed` (no play rate on the transport), `cancel_disarms` (no taking back a sent seek), `soft_clock_recovery_unfreezes_playhead` (nothing keeps the playhead moving when the sound card stops calling back). `locate_pdc` (8) is ported in `studio-engine` `tests/old_locate_pdc.rs`: 2 pass, 6 ignored as not built (the locate declick; render-ahead); run with `--ignored`, the whole-render ones fail only at the click check (a cut of about 0.19 where the old engine faded), their alignment and no-stale checks pass. The check's loop scenario is in `transport-engine` `tests/process.rs`: as written (from 1.9 s, ten 128-frame blocks) it never reaches the loop's end; from 1.99 s it jumps back on the 96th frame of the fourth block, exact (both pass). All ran on voyager. Still missing: the cursor's old tests (`cursor` 17), the bar's tap-to-seek, `every_transport_press_runs_an_action` (the app maps the bar's presses inline in `apps/studio/src/screen.rs`, and its Forward button is wired to nothing), and the four features not built.
+
 - Evidence:
   - `features/project/transport/transport`: per-action and refusal tests in the contract (`play_is_refused_while_playing`, `seek_is_refused_off_the_timeline`, `a_tempo_outside_the_range_is_refused`, `a_loop_range_too_short_or_off_the_timeline_is_refused`, `looping_on_is_refused_without_a_range`, `stop_returns_or_stays`) (ran on voyager: 28 passed).
   - `features/project/transport/transport-engine` `tests/process.rs`: `a_loop_jumps_back_on_the_frame_it_reaches_the_end` (loop 0.25 to 0.5 s, 512-frame block, jump on the exact frame), `a_short_loop_jumps_back_as_often_as_it_must`, `processing_allocates_nothing_while_the_transport_is_driven` (ran on voyager: 16 passed).
@@ -46,6 +48,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 ### 2. `project/tempo` (+ tempo-detect)
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`, `dc4d9662`): old `transport_engine/tempo_map.rs` (8) ported to `tempo-map` `tests/old_transport_tempo_map.rs`: 7 pass on voyager (`TempoMap::from_points` is the old `build_dynamic_from_time_bpm`), `static_map_varispeed` ignored (no play rate).
 
 - Evidence:
   - `features/project/tempo/tempo-map` `src/tests.rs`: `time_to_bars_to_time_round_trips_over_a_ramp_and_a_meter_change` (120 to 90 bpm linear ramp over 8 bars, then 7/8; 2,000 random times back within 1e-9 s, both through bars and through beats): the check's round trip, done. Old ones re-made: `integrates_linear_tempo_shape`, `integrates_hold_tempo_shape`, `build_from_time_bpm_handles_origin_point`, `build_from_time_bpm_takes_a_step_as_the_last_point_at_its_moment`; Bezier: `a_bezier_ramp_lands_where_its_tempo_says`; per-action refusals (`set_tempo_is_refused_out_of_range_or_before_the_start`, `add_is_refused_on_a_taken_time_or_for_a_bad_point`, `move_is_refused_…`, `point_setters_are_refused_…`) (ran on voyager: 27 passed).
@@ -499,6 +503,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 ### 25. `engine/graph`
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`, `d8b0ec38`): `locate_pdc` (8) ported in `studio-engine` `tests/old_locate_pdc.rs`: a latency that changes while playing moves its compensating delays without a click and the tracks meet again (pass); nothing stale after a stop (pass); the declicked locates and render-ahead ignored as not built (see row 1).
 
 - Evidence:
   - `features/engine/graph/graph`: 12 passed.
