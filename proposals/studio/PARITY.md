@@ -69,10 +69,13 @@ Still open:
    golden template's golden files (`template.rpp`, 36 `.rows`) aren't
    regenerated, and `session.prepare` isn't an action
    ([rows 18](parity/walk.md#row-18), [33](parity/walk.md#row-33)).
-5. **The graph isn't held to the old engine**: the old render, ahead, PDC,
-   locate, parallel and plug-in-sleep tests (about 90) aren't ported;
-   render-ahead and several threads aren't built, which a song the size of
-   Unbreakable needs to play in real time ([row 25](parity/walk.md#row-25)).
+5. **The graph's old tests are ported, and found two faults**: 99 (with
+   `locate_pdc`), 40 pass, 3 fail, 56 ignored as not built (render-ahead,
+   several threads, a plug-in sleeping: what a song the size of Unbreakable
+   needs to play in real time). The faults: a render or a listen plays
+   hosted plug-ins dry (the mixdown's copy has no plug-in host), and a panic
+   while building a plug-in's node leaves every later edit panicking
+   ([row 25](parity/walk.md#row-25)).
 6. **Two windows in two processes have no safe way in**: only the loopback
    relay exists; no engine token, Unix socket, websocket or iroh carrier, none
    of the old gate's 4 tests, and no launcher (attach or spawn, `--reopen`, the

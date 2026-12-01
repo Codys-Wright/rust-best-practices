@@ -457,6 +457,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `4ef6daa6`): found by the graph port: **a render or a listen plays hosted plug-ins dry** (the mixdown's copy of the song is started with no plug-in host, `apps/studio-engine/src/mixdown.rs:179`); `old_pdc.rs: an_offline_render_runs_copies_and_leaves_the_live_plugins_alone` and `old_parallel.rs: a_realtime_render_is_the_offline_render_sample_for_sample` fail on it. Also: `Engine::render_song_wav`'s job never sets its total, so the jobs board reads 0 of 0 throughout.
+
 - Evidence:
   - `features/project/render/render`: 38 passed. `render-fake`: 5 passed.
   - `render-engine` `tests/files.rs` (7 passed): `stems_of_each_region_are_named_as_asked_and_sum_to_the_master`, `a_region_render_is_that_span_of_the_whole_song_render`, `a_render_stopped_part_way_leaves_no_file_and_one_left_to_run_finishes_its_job`, `a_listen_is_kept_until_the_song_changes_and_the_same_render_twice_nulls`, `a_piece_s_hits_say_each_mic_s_offset_and_its_alignment_puts_it_right`. Also `conformance.rs` 4 and 3 unit tests, among them `a_minus_23_dbfs_1_khz_sine_is_minus_23_lufs`.
@@ -503,6 +505,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 ### 25. `engine/graph`
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`, `4ef6daa6`): the old graph suites are ported to `studio-engine` (91 tests, each under its old name): `old_render.rs` (render/mod 24: 17 pass, 1 fail, 6 ignored), `old_render_graph.rs` (graph 7, part 5, snapshot 2, schedule 1, print 1: 8 pass, 8 ignored), `old_pdc.rs` (pdc_tests 10, pdc 3: 10 pass, 1 fail, 2 ignored), `old_parallel.rs` (parallel 6: 2 pass, 1 fail, 3 ignored), `old_sleep.rs` (sleep 4, plugin_sleep 6: 10 ignored), `old_ahead.rs` (ahead 20: 20 ignored), `old_perf.rs` (perf, first_audio: 1 pass, 1 ignored); with `locate_pdc` (row 1) 99 in all. Ran on voyager: 38 pass, 3 fail, 50 ignored as not built (render-ahead, several threads, a plug-in sleeping, a fed track, first-audio timing, keys under solo, a render bypassing one effect for itself), each run once with `--ignored` and stopping at its reason. **Failing, the new engine wrong:** (1) `render_survives_poisoned_plugin_instances`: a panic while building a plug-in's node leaves the graph out of step and every later edit panics (`lib.rs:1176`); (2) `an_offline_render_runs_copies_and_leaves_the_live_plugins_alone` and `a_realtime_render_is_the_offline_render_sample_for_sample`: renders and listens play a copy of the song with no plug-in host (`mixdown.rs:179`: `crate::start` is `start_hosting(config, None)`), so every hosted plug-in renders dry there.
 
 - **Since the walk** (`rw/old-tests`, `d8b0ec38`): `locate_pdc` (8) ported in `studio-engine` `tests/old_locate_pdc.rs`: a latency that changes while playing moves its compensating delays without a click and the tracks meet again (pass); nothing stale after a stop (pass); the declicked locates and render-ahead ignored as not built (see row 1).
 
