@@ -27,23 +27,23 @@ their check names old tests that must pass (ported from `6985ad98f` or
 yet. The walk lists each missing suite by name, so closing a row is mostly
 porting named tests, not building features.
 
-**Found while walking** (not fixed: no code changed this round):
-- 3 `rpp` tests fail on voyager (`combine_rpl.rs` ×2, `setlist_real_rpl.rs`):
-  they read a hard-coded personal `.RPL` in `~/Downloads` and skip silently
-  elsewhere; and `project-conversion`'s `pt_rpp_roundtrip.rs:
-  ptx_to_rpp_to_ptx_via_converter` fails here (10 tracks back for 5) because
-  the Pro Tools converter is installed on this Mac (row 14, 16).
-- `reverb-dsp`'s `in_place.rs:
-  a_fresh_chain_at_each_setting_plays_what_it_played_before_the_change` fails
-  on macOS (exact hashes, presumably recorded on Linux); 5 `signal-dsp`
-  old-render hash tests fail on macOS (`legacy_eq.rs` 4, `legacy_nam.rs` 1)
-  (rows 39, 54).
-- The effects' parameter round-trip tests in the `-view` crates run only with
-  a non-default feature, so no default `cargo test`, `just ci` or `TESTS.md`
-  runs them (they pass with it) (rows 36-45).
-- Checks that pass by returning early when files are missing: the mic golden
-  without `.micm`, reverb `ir_samples` without its IR folder; neither data set
-  is in `assets.txt` (rows 39, 44).
+**Found while walking**, and since fixed on `rw/old-tests` (each row's walk
+section says how, with what ran):
+- ~~3 `rpp` tests read a personal `.RPL` in `~/Downloads`~~: they run on the
+  tree's setlist fixture; the real-list runs are ignored with their reason
+  (and the fixture found an old fault, the setlist gap's meter, fixed). The
+  Pro Tools converter test states its precondition and tests one thing; its
+  10-for-5 count stays open (rows 14, 16).
+- ~~`reverb-dsp` (1) and `signal-dsp` (5) exact hashes fail on macOS~~: the
+  cause is libm, not a fault; hashes checked on x86_64 Linux, golden
+  references within tolerance everywhere (rows 39, 54).
+- ~~The `-view` parameter tests need a non-default feature~~: `just
+  test-gated`, in `just ci` and TESTS.md (rows 36-45).
+- ~~Checks pass by returning early without data~~: ignored with their reason,
+  failing when asked without it; both data sets named in `assets.txt`; the
+  mic goldens pass on voyager where the models are (rows 39, 44).
+
+Still open:
 - A behaviour change recorded nowhere: the mixer strip's fine drag moves a
   tenth as far (`mixer-view-model: a_fine_drag_moves_a_tenth_as_far`); old
   Studio defined `gesture::FINE` and never used it (row 5).
