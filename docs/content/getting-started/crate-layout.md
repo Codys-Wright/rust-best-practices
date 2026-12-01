@@ -248,6 +248,7 @@ and the check fails on any of these:
 | **The budget.** How many crates each crate recompiles is recorded, and may only go up on purpose | the slow widening nobody decided on |
 | **Conformance.** Every implementation of a contract runs the contract's suite (see [Testing](/testing/#conformance-one-set-of-tests-every-implementation)) | a fake, or a second engine, that quietly drifts from the promises |
 | **A cap on implementations**, when the workspace sets `impl-recompile-limit` | an implementation that recompiles too much, even when someone recorded it |
+| **A cap on assemblies**, when the workspace sets `assembly-token-limit`: an assembly's own code, in tokens | an assembly that grows logic of its own, and every test of it linking the whole program |
 
 | A crate of kind | may depend on |
 |---|---|
@@ -288,6 +289,13 @@ The budget only stops a number going up unnoticed. A workspace that wants a hard
 ```toml
 [workspace.metadata.style]
 impl-recompile-limit = 3   # itself aside: an assembly and two apps
+```
+
+An assembly wires parts: it builds them, holds the dispatch table, starts and stops their threads. Logic in it is logic whose tests link everything. A workspace caps it with `assembly-token-limit`: an assembly whose own source has more tokens fails. Tokens, not lines, so formatting can't move the number; comments are free, so documenting never costs; a string literal is one token, and the item after each `#[cfg(test)]` isn't counted, so tests aren't penalised and can't hide code that isn't one. Set it just above the largest assembly today and lower it as logic moves out to the feature it belongs to:
+
+```toml
+[workspace.metadata.style]
+assembly-token-limit = 48000   # the engine's today; lowered as it thins
 ```
 
 Crates are told apart by folder, not by name, so a workspace crate called `time` is never confused with crates.io's `time`. A workspace with a rule of its own calls `layout::check_all`, which returns the problems as values, and adds its own to the list before printing them with `layout::report`. That's one load and one exit code.
