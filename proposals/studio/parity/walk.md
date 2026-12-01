@@ -25,6 +25,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 
 **State: partly**
 
+- **Since the walk** (`rw/engine-faults`, `916a2fa2`, `6563d908`): **a locate while playing is declicked**: the old place plays on 128 frames and is faded out at the master, the new faded in (old Studio's `declick.rs`); `SeekNow` (`transport.seek_now`) moves at once, for a set's hand-over. **CancelSeek** (`transport.cancel_seek`) takes back a seek that hasn't landed. Moved from ignored to passing: `old_locate_pdc.rs` the four whole-render declick tests, `old_transport_engine.rs: cancel_disarms`. Still ignored: varispeed (2), the soft clock, the two rendered-ahead locates. **Correction to the walk:** the cursor's 17 old tests are ported, under their old names, in `timeline-state` `src/cursor.rs` (the old and new name lists match exactly; `cargo test -p timeline-state` 22 passed on voyager). One difference from old Studio, decided and written in `old_locate_pdc.rs`: the splice is at the jump plus the latency plus the fade (old: plus the longer of the two), so the old place is heard, fading, up to 2.7 ms longer; the new place lands on the same frames.
+
 - **Since the walk** (`rw/engine-faults`, `a7fbaef6`): the transport bar's presses are a value (`apps/studio/src/presses.rs`): **Forward is wired** (the next section, after the last the song's end; it did nothing) and Back is old Studio's (this section's start, within a second the one before; it went to 0). Ported: `every_transport_press_runs_an_action` (`studio --lib presses`, with three rule tests: 4 pass on voyager).
 
 - Evidence:
