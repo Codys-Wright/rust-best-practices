@@ -30,6 +30,8 @@ A contract whose state belongs to the project is not finished until it is in all
 Then regenerate `reference/6985ad98f/ACTION-COVERAGE.md` (`UPDATE_COVERAGE=1 cargo test -p actions --test coverage`) after adding honest judgments to `coverage.tsv`: "covered" only when an action in a contract does that thing.
 
 ## Tests and the gate
+**One test binary per crate, run with nextest (the owner, 2026-12-01).** A crate's integration tests are modules of one binary (`tests/it/main.rs` with `mod <name>;`, one file per module), not one file per binary: every extra binary links the whole graph again. Run tests with `cargo nextest run -p <crate>` once the dev shell has it (`rw/one-test-binary` is landing it; until then `cargo test -p`), and doc tests with `cargo test --doc -p <crate>`. Add a new test as a module of the crate's existing binary. A test that needs the machine to itself goes in the serial group in `.config/nextest.toml`. Wait on test runs in the foreground with a time limit; a run that hangs is reported with the test's name, not waited on.
+
 New code gets tests and you run them: one test per action for what it does, one for each way it is refused, property tests where an invariant is cheap. No sleeps, devices or network. Moved code keeps its tests; they need not be run now.
 
 The gate before you report: `cargo check --workspace --all-targets`, `cargo xtask layout` (a count in `layout-budget.txt` only goes up with the reason in the commit message), and `cargo test -p` for each crate you added or changed. No workspace-wide test run, no fmt or clippy passes (the owner wants speed; a full pass comes later). Commit and push at every green step.
