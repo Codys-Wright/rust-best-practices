@@ -25,6 +25,7 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `dc4d9662`, `d8b0ec38`): the old `transport_engine` suite (21) is ported, each test to the crate that does the work now: `time` `tests/old_transport_clock.rs` 3 pass; `tempo-map` `tests/old_transport_tempo_map.rs` 7 pass, 1 ignored; `transport-engine` `tests/old_transport_engine.rs` 7 pass, 3 ignored. Ignored as not built: `varispeed_doubles_advance` and `static_map_varispeed` (no play rate on the transport), `cancel_disarms` (no taking back a sent seek), `soft_clock_recovery_unfreezes_playhead` (nothing keeps the playhead moving when the sound card stops calling back). `locate_pdc` (8) is ported in `studio-engine` `tests/old_locate_pdc.rs`: 2 pass, 6 ignored as not built (the locate declick; render-ahead); run with `--ignored`, the whole-render ones fail only at the click check (a cut of about 0.19 where the old engine faded), their alignment and no-stale checks pass. The check's loop scenario is in `transport-engine` `tests/process.rs`: as written (from 1.9 s, ten 128-frame blocks) it never reaches the loop's end; from 1.99 s it jumps back on the 96th frame of the fourth block, exact (both pass). All ran on voyager. Still missing: the cursor's old tests (`cursor` 17), the bar's tap-to-seek, `every_transport_press_runs_an_action` (the app maps the bar's presses inline in `apps/studio/src/screen.rs`, and its Forward button is wired to nothing), and the four features not built.
 - **Since the walk** (`rw/engine-faults`, `916a2fa2`, `6563d908`): **a locate while playing is declicked**: the old place plays on 128 frames and is faded out at the master, the new faded in (old Studio's `declick.rs`); `SeekNow` (`transport.seek_now`) moves at once, for a set's hand-over. **CancelSeek** (`transport.cancel_seek`) takes back a seek that hasn't landed. Moved from ignored to passing: `old_locate_pdc.rs` the four whole-render declick tests, `old_transport_engine.rs: cancel_disarms`. Still ignored: varispeed (2), the soft clock, the two rendered-ahead locates. **Correction to the walk:** the cursor's 17 old tests are ported, under their old names, in `timeline-state` `src/cursor.rs` (the old and new name lists match exactly; `cargo test -p timeline-state` 22 passed on voyager). One difference from old Studio, decided and written in `old_locate_pdc.rs`: the splice is at the jump plus the latency plus the fade (old: plus the longer of the two), so the old place is heard, fading, up to 2.7 ms longer; the new place lands on the same frames.
 
 - **Since the walk** (`rw/engine-faults`, `a7fbaef6`): the transport bar's presses are a value (`apps/studio/src/presses.rs`): **Forward is wired** (the next section, after the last the song's end; it did nothing) and Back is old Studio's (this section's start, within a second the one before; it went to 0). Ported: `every_transport_press_runs_an_action` (`studio --lib presses`, with three rule tests: 4 pass on voyager).
@@ -50,6 +51,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 ### 2. `project/tempo` (+ tempo-detect)
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`, `dc4d9662`): old `transport_engine/tempo_map.rs` (8) ported to `tempo-map` `tests/old_transport_tempo_map.rs`: 7 pass on voyager (`TempoMap::from_points` is the old `build_dynamic_from_time_bpm`), `static_map_varispeed` ignored (no play rate).
 
 - Evidence:
   - `features/project/tempo/tempo-map` `src/tests.rs`: `time_to_bars_to_time_round_trips_over_a_ramp_and_a_meter_change` (120 to 90 bpm linear ramp over 8 bars, then 7/8; 2,000 random times back within 1e-9 s, both through bars and through beats): the check's round trip, done. Old ones re-made: `integrates_linear_tempo_shape`, `integrates_hold_tempo_shape`, `build_from_time_bpm_handles_origin_point`, `build_from_time_bpm_takes_a_step_as_the_last_point_at_its_moment`; Bezier: `a_bezier_ramp_lands_where_its_tempo_says`; per-action refusals (`set_tempo_is_refused_out_of_range_or_before_the_start`, `add_is_refused_on_a_taken_time_or_for_a_bad_point`, `move_is_refused_…`, `point_setters_are_refused_…`) (ran on voyager: 27 passed).
@@ -268,6 +271,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `7738b9e1`): the 3 `rpp` tests that read a personal `.RPL` from `~/Downloads` (and wrote into `~/Music`) run on the tree's own setlist (`tests/fixtures/setlist`) every time, in a temp folder; the real-setlist runs are `#[ignore = "needs RPP_REAL_RPL…"]` and fail, saying why, when asked without one. The fixture found an old fault, fixed: a setlist gap fell back to 4/4 instead of the project's meter (`6985ad98f` setlist_rpp.rs:122). Ran on voyager: `cargo test -p rpp` 352 passed, 0 failed, 6 ignored (was 3 failing here).
+
 - Evidence:
   - `features/project/import/rpp` (351 in TESTS.md, 3 ignored): `tests/chunk_tree_fidelity.rs: a_real_project_survives_byte_for_byte`, `untouched_lines_keep_their_original_text`; `tests/corpus.rs: every_fixture_reads_back_the_same_after_the_typed_writer`; `tests/fixed_lanes.rs` 4; `tests/tempo_map_advanced.rs` (one ignored: the calibration TSV was never committed) (ran on voyager: 349 passed, 3 FAILED, 3 ignored with --no-fail-fast; see Missing).
   - `features/project/import/rpp-to-project` (42): RPP read into the project (`folders_nest_by_the_depth_change…`, `a_track_s_mix_and_routing_are_carried`, `effects_are_carried_as_their_id_and_raw_state_with_their_envelopes`, `fixed_lanes_and_their_comps_are_carried_with_ids_for_indices`, `the_reference_sessions_carry_everything_but_what_is_listed`) (ran on voyager: 42 passed). REPORT: plain reference set 7 of 7 null (the file read and played).
@@ -302,6 +307,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). "ran 
 ### 16. `project/import` (ableton, protools, logic; + show split)
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`, `7738b9e1`): `project-conversion`'s `ptx_to_rpp_to_ptx_via_converter` states its precondition (`#[ignore = "needs the PT Reaper Converter, a third-party macOS program…"]`, fails without it when asked) and tests one thing (the PTX read back has the RPP's tracks, by name) in a folder of its own. Open: the 10-for-5 track count seen on voyager, not looked into (a third-party program isn't run unattended).
 
 - Evidence:
   - `features/project/import/ableton` (44, 3 ignored), with `b79cf3475^` `tests/ableton_parse_fixtures.rs` and `ableton_fixture_summary.rs` restored; two ignored as asserting a design dropped before the cut (`farmhouse_tempo_automation`, `lucid_dreaming_tempo_automation`, TESTS.md) (ran on voyager: 44 passed, 3 ignored).
@@ -455,6 +462,7 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `4ef6daa6`): found by the graph port: **a render or a listen plays hosted plug-ins dry** (the mixdown's copy of the song is started with no plug-in host, `apps/studio-engine/src/mixdown.rs:179`); `old_pdc.rs: an_offline_render_runs_copies_and_leaves_the_live_plugins_alone` and `old_parallel.rs: a_realtime_render_is_the_offline_render_sample_for_sample` fail on it. Also: `Engine::render_song_wav`'s job never sets its total, so the jobs board reads 0 of 0 throughout.
 - **Since the walk** (`rw/engine-faults`, `909974d0`, `ab2a58c8`): **renders and listens host their own plug-in instances**: the mixdown's copy shares the live engine's host and loads each copy with the live instance's state (`Mix::plugin_states`, `Engine::load_plugin_states`), so a render hears what playback hears and the live plug-ins play on untouched. `old_pdc.rs: an_offline_render_runs_copies_and_leaves_the_live_plugins_alone` and `old_parallel.rs: a_realtime_render_is_the_offline_render_sample_for_sample` pass (were failing); new `render_copies.rs: a_render_hears_a_value_set_on_the_live_plug_in_itself_and_leaves_it_alone` (fails with the state load taken out). `render_samples` now sets its job's size: `render-engine` `tests/files.rs: rendering_samples_reports_its_progress_out_of_its_size`. Ran on voyager.
 
 - Evidence:
@@ -504,6 +512,9 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). Every
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `4ef6daa6`): the old graph suites are ported to `studio-engine` (91 tests, each under its old name): `old_render.rs` (render/mod 24: 17 pass, 1 fail, 6 ignored), `old_render_graph.rs` (graph 7, part 5, snapshot 2, schedule 1, print 1: 8 pass, 8 ignored), `old_pdc.rs` (pdc_tests 10, pdc 3: 10 pass, 1 fail, 2 ignored), `old_parallel.rs` (parallel 6: 2 pass, 1 fail, 3 ignored), `old_sleep.rs` (sleep 4, plugin_sleep 6: 10 ignored), `old_ahead.rs` (ahead 20: 20 ignored), `old_perf.rs` (perf, first_audio: 1 pass, 1 ignored); with `locate_pdc` (row 1) 99 in all. Ran on voyager: 38 pass, 3 fail, 50 ignored as not built (render-ahead, several threads, a plug-in sleeping, a fed track, first-audio timing, keys under solo, a render bypassing one effect for itself), each run once with `--ignored` and stopping at its reason. **Failing, the new engine wrong:** (1) `render_survives_poisoned_plugin_instances`: a panic while building a plug-in's node leaves the graph out of step and every later edit panics (`lib.rs:1176`); (2) `an_offline_render_runs_copies_and_leaves_the_live_plugins_alone` and `a_realtime_render_is_the_offline_render_sample_for_sample`: renders and listens play a copy of the song with no plug-in host (`mixdown.rs:179`: `crate::start` is `start_hosting(config, None)`), so every hosted plug-in renders dry there.
+
+- **Since the walk** (`rw/old-tests`, `d8b0ec38`): `locate_pdc` (8) ported in `studio-engine` `tests/old_locate_pdc.rs`: a latency that changes while playing moves its compensating delays without a click and the tracks meet again (pass); nothing stale after a stop (pass); the declicked locates and render-ahead ignored as not built (see row 1).
 - **Since the walk** (`rw/engine-faults`, `4b57b607`): **a plug-in that panics while its node is made** is `Unmade::Panicked`, put in the graph as the typed unavailable pass-through, reported, and the change goes through whole (`effects::make_caught`): `old_render.rs: render_survives_poisoned_plugin_instances` passes (its first assertion corrected: it expected the panic out of the edit; quoted in its docs). With step 1, the graph's three failing tests pass: studio-engine 243 passed, 0 failed on voyager.
 
 - Evidence:
@@ -752,6 +763,8 @@ Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `7f0cfb4e`): the effects' `-view` parameter tests (behind `required-features`) run in `just test-gated`, in `just ci`, and in TESTS.md (`scripts/tests-md.py` reads every gated target from the manifests). Ran on voyager: eq-view 8 passed. Rows 37-45 the same (dynamics-view 4, delay-view 7, reverb-view 11, saturation-view 7, modulation-view 1, mic-modeling-view 2, drum-trigger-view 1).
+
 - Evidence (ran on voyager: eq + eq-dsp + eq-engine 314 passed, 5 ignored; eq-view with `eq-native` 8 passed, 1 ignored):
   - (a) `eq-dsp/tests/golden.rs`, 13 passed, reading 37 goldens. The named tests are all there and pass: `a_bypassed_band_is_bit_transparent`, `block_size_does_not_change_the_output`, `unstable_designs_retain_the_previous_stable_cascade`, `excessive_host_slopes_saturate_at_brickwall`, `unsupported_bandpass_variant_is_rejected`.
   - The 43 restored non-golden tests are in `tests/{api 14, bandpass 2, engine 16, model 8, overheads_preset 2, shelf_probe 1}`.
@@ -770,6 +783,8 @@ Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features
 ### 37. `dsp/dynamics`
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`): parameter tests now in the default gate (`just test-gated`): dynamics-view 4 passed on voyager.
 
 - Evidence (ran on voyager: comp, dynamics-dsp, comp-engine, gate, gate-engine, limiter and limiter-engine together, 150 passed; dynamics-view with `comp-native` 4 passed):
   - (a) `dynamics-dsp/tests/golden.rs`, 9 passed (16 goldens).
@@ -791,6 +806,8 @@ Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`): parameter tests now in the default gate (`just test-gated`): delay-view 7 passed on voyager.
+
 - Evidence (ran on voyager: delay + delay-dsp + delay-engine 199 passed; delay-view with `delay-native` 7 passed):
   - (a) `delay-dsp/tests/golden.rs`, 11 passed (50 goldens), including `block_size_does_not_change_the_output`, `reset_must_precede_update` and `no_style_blows_up_at_maximum_feedback`. The 1 restored `shifter_quality` passes.
   - (b) `delay-engine/tests/play.rs` covers no allocation and latency by impulse. `tests/tempo.rs` (4) covers synced time at 120/60 bpm and a mid-block tempo change.
@@ -805,6 +822,8 @@ Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features
 ### 39. `dsp/reverb`
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`, `cada69bf`, `ecb3fa38`): `in_place.rs` no longer fails on macOS: the cause is libm (macOS against glibc, last bit, carried by the feedback network), not a fault; the old code's hashes are checked on x86_64 Linux, and each of the 91 renders is compared everywhere with a golden reference within 1e-6 of peak (recorded on voyager; a Linux run checks those references against the old code's renders). `ir_samples.rs` (2) no longer passes doing nothing: `#[ignore = "needs a folder of IR WAVs (FTS_IR_SAMPLES…)"]`, the IR set named in the new `assets.txt` (its source, the old reverb repository's `fetch_irs.sh`, found nowhere). reverb-view's tests in `just test-gated`: 11 passed on voyager.
 
 - Evidence (ran on voyager: reverb + reverb-dsp + reverb-engine 216 passed, **1 failed**, 1 ignored; reverb-view with `reverb-native,reverb-ui` 11 passed):
   - (a) `reverb-dsp/tests/golden.rs`, 8 passed (55 orphan goldens plus the 3 live halls, `no_algorithm_runs_away_at_maximum_decay`).
@@ -826,6 +845,8 @@ Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`): parameter tests now in the default gate (`just test-gated`): saturation-view 7 passed on voyager.
+
 - Evidence (ran on voyager: saturation + saturation-dsp + saturation-engine 90 passed, 1 ignored as old; saturation-view with `saturate-native` 7 passed):
   - (a) `saturation-dsp/tests/golden.rs`, 10 passed (48 goldens), including `the_emphasis_pair_holds_its_reference_and_stays_invertible`.
   - The 23 restored: `bluebox` 12, `bluebox_no_alloc` 1, `deluxe` 6, `gain_comp` 2 (+`deviation_table` ignored, as old), `shaper_contract` 2.
@@ -841,6 +862,8 @@ Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features
 ### 41. `dsp/modulation`
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`): parameter tests now in the default gate (`just test-gated`): modulation-view 1 passed on voyager.
 
 - Evidence (ran on voyager: modulation + modulation-dsp + modulation-engine 100 passed; modulation-view with `modulation-native` 1 passed):
   - `modulation-dsp` 76 inline, including `engines_sound_different` and `different_engines_produce_different_output`.
@@ -890,6 +913,8 @@ Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `cada69bf`): the two LD-47K goldens (`mic-modeling-dsp` `tests/mic.rs: ld47k_renders_as_recorded`, `mic-modeling-engine` `tests/golden.rs: ld47k_renders_as_recorded_through_the_engine`) no longer pass by returning early: `#[ignore = "needs the private mic models…"]`, failing when asked without them; the models are named in the new `assets.txt`. Ran on voyager with `--ignored` (the models are installed there): both passed. mic-modeling-view's tests in `just test-gated`: 2 passed.
+
 - Evidence (ran on voyager, with the private models present at `~/.local/share/fts/mic-models/48000/LD-47K.micm`):
   - `mic-modeling-dsp` `tests/mic.rs` 4 (the 4 current, including `ld47k_renders_as_recorded`), `divide` 1, `engine` 6.
   - `mic-modeling-engine` `play.rs` 8 (no allocation, latency by impulse, `with_no_model_there_is_no_mic_and_a_missing_one_plays_as_the_default`) and `golden.rs` 1 (`ld47k_renders_as_recorded_through_the_engine`).
@@ -905,6 +930,8 @@ Old test names were compared with `git grep -A3 '#[test]' b79cf3475^ -- features
 ### 45. `dsp/drum-trigger`
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`): parameter tests now in the default gate (`just test-gated`): drum-trigger-view 1 passed on voyager.
 
 - Evidence (ran on voyager): `drum-trigger-dsp` 30 inline + `trigger` 21 + `greenfield_compat` 7. `drum_material` has 6 tests, all ignored because they need the private RomanStyx_SevenFeel WAVs. 63 of b79^'s 68 names are present; the 5 absent are `ui/trigger_waveform_svg.rs` drawing tests.
   - (b) and the latency check: `drum-trigger-engine/tests/play.rs` (8), `it_finds_what_the_dsp_finds_called_directly_and_its_sound_passes_through_late_by_its_latency` and `its_declared_latency_is_what_an_impulse_measures`.
@@ -1027,6 +1054,8 @@ Rewrite at `d69c893d1` (`/Volumes/dev-drive/wt/studio-rw-editing-engine`). The t
 ### 54. `instruments/shared` (rig, rig-view, rig-engine, FTS Signal CLAP)
 
 **State: partly**
+
+- **Since the walk** (`rw/old-tests`, `ecb3fa38`): the 5 `signal-dsp` old-render hash tests (`legacy_eq.rs` 4, `legacy_nam.rs` 1) no longer fail on macOS: libm, not a fault; the old engine's hashes are checked on x86_64 Linux, golden references (within 2.5e-4 of peak, `f32`) everywhere. Ran on voyager: signal-dsp + reverb-dsp 264 passed, 0 failed, 5 ignored.
 
 - Evidence:
   - `features/signal/chain/signal-dsp` has all 67 of signal-core's tests by file: `tests/core.rs` 17, `ports.rs` 11, `offline.rs` 10, `block_ports.rs` 3, `keyed_reverb.rs` 2, `keyed_dyn_eq.rs` 1, `rescue_eq.rs` 1, `transient.rs` 1. The crate also adds `legacy_eq` 6, `legacy_nam` 1 and `wet_and_off` 3. On voyager, `signal-dsp` ran with **75 passed, 5 failed** and 2 ignored. The 5 failures are `tests/legacy_eq.rs` (`an_old_parametric_block_renders_as_before`, `the_faces_render_as_before`, `the_kits_band_pass_renders_as_before`, `a_macro_on_an_old_id_renders_as_before`) and `tests/legacy_nam.rs: an_old_nam_blocks_trims_play_as_before`. Each compares a render hash against a constant "taken with the old engine … at `d5479c0e5`" (commit `8ade2972`); on this Mac the hashes differ. These are the old-chain render checks, so they belong to this row.
@@ -1370,6 +1399,7 @@ None of these rows is covered by an owner's "not carried" or "rebuilt new" sente
 
 **State: partly**
 
+- **Since the walk** (`rw/old-tests`, `5dd9d2b1`): `live-doc` (15) and `session-sync` (28) are ported, each test under its old name in the crate that does the job now (`sync`, `session-link`, `session`, `loro-project`, `project-document`, `session-text`; the two-person ones in `apps/studio` over the loopback carrier). Ran on voyager: live-doc 6 pass, 1 fail, 8 ignored; session-sync 17 pass, 1 fail, 10 ignored. **Failing, the new engine wrong (one fault):** a shallow copy can't seed a newcomer: a copy made from `LoroProject::shallow_snapshot()` hands back, asked for everything, an update `receive` accepts that carries none of the song (`project-document` `old_live_doc.rs: a_shallow_host_seeds_a_joiner_and_takes_its_edits`, `old_session_sync.rs: a_shallow_song_seeds_a_live_doc_of_its_lineage`). Ignored as not built (18): a message over 8 MiB in parts (the loopback carrier refuses it and only logs the refusal: a 20 MiB seed never arrives), the presence throttle, pointer trails and interpolation, one host serving several documents by id, the session's shared clock, the lineage check, crop (5), the project digest (2), reading old schema-4 `project.ext` whole, naming the steps a copy gained.
 - **Since the walk** (`rw/engine-faults`, `28fc5771`, `f671a004`): **a shallow copy seeds a newcomer**: `LoroProject::updates_since` sends its shallow snapshot to a copy that hasn't reached its fold (as old Studio did); `project-document` `old_live_doc.rs: a_shallow_host_seeds_a_joiner_and_takes_its_edits` and `old_session_sync.rs: a_shallow_song_seeds_a_live_doc_of_its_lineage` pass (were failing). **No two people share a colour**: `Session::hue_of` by place among the people here, a golden angle apart (was the id modulo 360; 1 and 361 the same, 1, 2, 3 a degree apart); `session` `hue_tests` (2).
 
 - Evidence:

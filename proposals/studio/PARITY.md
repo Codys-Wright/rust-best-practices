@@ -27,23 +27,23 @@ their check names old tests that must pass (ported from `6985ad98f` or
 yet. The walk lists each missing suite by name, so closing a row is mostly
 porting named tests, not building features.
 
-**Found while walking** (not fixed: no code changed this round):
-- 3 `rpp` tests fail on voyager (`combine_rpl.rs` ×2, `setlist_real_rpl.rs`):
-  they read a hard-coded personal `.RPL` in `~/Downloads` and skip silently
-  elsewhere; and `project-conversion`'s `pt_rpp_roundtrip.rs:
-  ptx_to_rpp_to_ptx_via_converter` fails here (10 tracks back for 5) because
-  the Pro Tools converter is installed on this Mac (row 14, 16).
-- `reverb-dsp`'s `in_place.rs:
-  a_fresh_chain_at_each_setting_plays_what_it_played_before_the_change` fails
-  on macOS (exact hashes, presumably recorded on Linux); 5 `signal-dsp`
-  old-render hash tests fail on macOS (`legacy_eq.rs` 4, `legacy_nam.rs` 1)
-  (rows 39, 54).
-- The effects' parameter round-trip tests in the `-view` crates run only with
-  a non-default feature, so no default `cargo test`, `just ci` or `TESTS.md`
-  runs them (they pass with it) (rows 36-45).
-- Checks that pass by returning early when files are missing: the mic golden
-  without `.micm`, reverb `ir_samples` without its IR folder; neither data set
-  is in `assets.txt` (rows 39, 44).
+**Found while walking**, and since fixed on `rw/old-tests` (each row's walk
+section says how, with what ran):
+- ~~3 `rpp` tests read a personal `.RPL` in `~/Downloads`~~: they run on the
+  tree's setlist fixture; the real-list runs are ignored with their reason
+  (and the fixture found an old fault, the setlist gap's meter, fixed). The
+  Pro Tools converter test states its precondition and tests one thing; its
+  10-for-5 count stays open (rows 14, 16).
+- ~~`reverb-dsp` (1) and `signal-dsp` (5) exact hashes fail on macOS~~: the
+  cause is libm, not a fault; hashes checked on x86_64 Linux, golden
+  references within tolerance everywhere (rows 39, 54).
+- ~~The `-view` parameter tests need a non-default feature~~: `just
+  test-gated`, in `just ci` and TESTS.md (rows 36-45).
+- ~~Checks pass by returning early without data~~: ignored with their reason,
+  failing when asked without it; both data sets named in `assets.txt`; the
+  mic goldens pass on voyager where the models are (rows 39, 44).
+
+Still open:
 - A behaviour change recorded nowhere: the mixer strip's fine drag moves a
   tenth as far (`mixer-view-model: a_fine_drag_moves_a_tenth_as_far`); old
   Studio defined `gesture::FINE` and never used it (row 5).
@@ -55,10 +55,12 @@ porting named tests, not building features.
    edit in one and see it in the other: today these are separate tests on
    separate projects, and play and the playhead aren't asserted
    ([G4](parity/walk.md#g4)).
-2. **Play isn't reliable yet**: "about 1 in 20 transport actions sent to a
-   fresh offline engine never apply" (REPORT) is open, and the old transport
-   tests (`transport_engine` 21, `locate_pdc` 8, soft clock, declicked locate)
-   aren't ported ([row 1](parity/walk.md#row-1)).
+2. **The transport is held to its old tests**: `transport_engine` (21) 18
+   pass, 3 ignored as not built (varispeed ×2, the soft clock); the
+   cursor's 17 were already in `timeline-state` (the walk missed them); a
+   locate while playing is declicked and a seek can be taken back; the
+   bar's presses are a tested value and Forward works (`rw/engine-faults`).
+   Still not built: varispeed, the soft clock ([row 1](parity/walk.md#row-1)).
 3. **Existing songs don't open**: nothing reads any old on-disk format
    (one-file `.session`, the `.session` + `.fts-session` pair, ARCHDOC, the
    Styx folder), and there is no migration test ([row 13](parity/walk.md#row-13)).
@@ -67,18 +69,22 @@ porting named tests, not building features.
    golden template's golden files (`template.rpp`, 36 `.rows`) aren't
    regenerated, and `session.prepare` isn't an action
    ([rows 18](parity/walk.md#row-18), [33](parity/walk.md#row-33)).
-5. **The graph isn't held to the old engine**: the old render, ahead, PDC,
-   locate, parallel and plug-in-sleep tests (about 90) aren't ported;
-   render-ahead and several threads aren't built, which a song the size of
-   Unbreakable needs to play in real time ([row 25](parity/walk.md#row-25)).
+5. **The graph's old tests pass, but for what isn't built**: 99 (with
+   `locate_pdc`), 48 pass, 0 fail, 51 ignored as not built: render-ahead,
+   several threads, a plug-in sleeping, what a song the size of Unbreakable
+   needs to play in real time. Both faults the port found are fixed
+   (renders host their own plug-in instances; a plug-in's panic leaves it
+   unavailable, the engine carrying on) ([row 25](parity/walk.md#row-25)).
 6. **Two windows in two processes have no safe way in**: only the loopback
    relay exists; no engine token, Unix socket, websocket or iroh carrier, none
    of the old gate's 4 tests, and no launcher (attach or spawn, `--reopen`, the
    engine registry) ([rows 81](parity/walk.md#row-81),
    [90](parity/walk.md#row-90)).
-7. **Sync isn't held to its old tests**: `live-doc` 0 of 15 and
-   `session-sync` 0 of 28 by name; no frame-size limit, relay lineage check
-   or presence-rate test ([row 78](parity/walk.md#row-78)).
+7. **Sync's old tests pass, but for what isn't built**: `live-doc` (15)
+   and `session-sync` (28): 25 pass, 0 fail, 18 ignored as not built: a
+   seed over 8 MiB in parts (today it never arrives), the presence
+   throttle, the lineage check, crop. The shallow-copy fault is fixed
+   ([row 78](parity/walk.md#row-78)).
 8. **What one window shows the other can't share**: 20 `timeline.*` and
    `arrangement.*` actions (selection, time selection, razor, zoom, snap, edit
    cursor) are "not served: a window" ([row 19](parity/walk.md#row-19)).
