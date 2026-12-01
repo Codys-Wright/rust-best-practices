@@ -30,6 +30,13 @@
 //! 8. **A cap on implementations**, when the workspace sets one: an
 //!    implementation that recompiles more crates than `impl-recompile-limit`
 //!    fails, whatever the budget file says ([`over_limit`]).
+//! 9. **A cap on assemblies**, when the workspace sets one: an assembly wires
+//!    parts (construction, the dispatch table, lifecycles, threads) and holds
+//!    no logic, so its own code is capped: an assembly whose source has more
+//!    than `assembly-token-limit` tokens fails ([`over_assembly_limit`]). A
+//!    token is counted by [`code_tokens`]: comments are free, a string
+//!    literal is one, the item after each `#[cfg(test)]` isn't counted, and
+//!    formatting changes nothing.
 //!
 //! Options, in the workspace's root manifest:
 //!
@@ -38,6 +45,7 @@
 //! contract-allow = ["serde", "thiserror"]   # outside crates a contract may use
 //! folders = "features"                        # turn on rule 5
 //! impl-recompile-limit = 3                    # turn on rule 8
+//! assembly-token-limit = 40000                # turn on rule 9
 //! ```
 //!
 //! A workspace member is known by its folder, not its name: a member called
@@ -149,6 +157,8 @@ pub struct Crate {
     pub reexports: Vec<(String, String)>,
     /// Process-wide instances it holds, each as where.
     pub statics: Vec<String>,
+    /// Tokens of its own code in `src` ([`code_tokens`]; rule 9).
+    pub tokens: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -158,6 +168,8 @@ pub struct Options {
     pub feature_folders: bool,
     /// The most crates an implementation may recompile (rule 8).
     pub impl_recompile_limit: Option<usize>,
+    /// The most tokens of its own code an assembly may hold (rule 9).
+    pub assembly_token_limit: Option<usize>,
 }
 
 /// Every way the workspace breaks the layout. Empty means it follows it.
@@ -258,6 +270,147 @@ pub fn rebuilds(crates: &[Crate]) -> BTreeMap<String, BTreeSet<String>> {
             (c.name.clone(), seen)
         })
         .collect()
+}
+
+/// Rule 9: every assembly with more than `limit` tokens of its own code.
+pub fn over_assembly_limit(crates: &[Crate], limit: usize) -> Vec<String> {
+    crates
+        .iter()
+        .filter(|c| c.kind == Some(Kind::Assembly) && c.tokens > limit)
+        .map(|c| {
+            format!(
+                "{}: an assembly with {} tokens of its own code, more than assembly-token-limit ({limit}). An assembly wires parts: move the logic into the feature crate it belongs to",
+                c.name, c.tokens
+            )
+        })
+        .collect()
+}
+
+/// The tokens of Rust `source` that are its own code (rule 9's measure):
+/// every identifier, keyword, number, lifetime and punctuation mark is one,
+/// a string, byte string or character literal is one, comments are none,
+/// and the item after each `#[cfg(test)]` (its `{ … }` or up to its `;`)
+/// isn't counted. Whitespace and line breaks change nothing, so it can't be
+/// lowered by formatting.
+#[must_use]
+pub fn code_tokens(source: &str) -> usize {
+    let tokens = lex(source);
+    let mut count = 0;
+    let mut i = 0;
+    while i < tokens.len() {
+        if tokens[i..].starts_with(&["#", "[", "cfg", "(", "test", ")", "]"]) {
+            i += 7;
+            // Skip the item: to its first block's end, or to its `;`.
+            let mut depth = 0usize;
+            while i < tokens.len() {
+                match tokens[i] {
+                    "{" => depth += 1,
+                    "}" if depth > 0 => {
+                        depth -= 1;
+                        if depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    ";" if depth == 0 => {
+                        i += 1;
+                        break;
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            continue;
+        }
+        count += 1;
+        i += 1;
+    }
+    count
+}
+
+/// `source` cut into tokens (see [`code_tokens`]): literals whole, comments
+/// dropped, punctuation one character each.
+fn lex(source: &str) -> Vec<&str> {
+    let bytes = source.as_bytes();
+    let (mut tokens, mut i) = (Vec::new(), 0);
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let start = i;
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if source[i..].starts_with("//") {
+            i = source[i..].find('\n').map_or(bytes.len(), |n| i + n);
+            continue;
+        }
+        if source[i..].starts_with("/*") {
+            let mut depth = 0usize;
+            while i < bytes.len() {
+                if source[i..].starts_with("/*") {
+                    depth += 1;
+                    i += 2;
+                } else if source[i..].starts_with("*/") {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Raw strings: r"…", r#"…"#, br#"…"#.
+        let raw = source[i..].strip_prefix("br").or_else(|| source[i..].strip_prefix('r'));
+        if let Some(rest) = raw {
+            let hashes = rest.len() - rest.trim_start_matches('#').len();
+            if rest[hashes..].starts_with('"') && (start == 0 || !ident(bytes[start - 1])) {
+                let close = format!("\"{}", "#".repeat(hashes));
+                let body = i + (source[i..].len() - rest.len()) + hashes + 1;
+                i = source[body..].find(&close).map_or(bytes.len(), |n| body + n + close.len());
+                tokens.push(&source[start..i]);
+                continue;
+            }
+        }
+        if b == b'"' || (b == b'b' && bytes.get(i + 1) == Some(&b'"')) {
+            i += if b == b'b' { 2 } else { 1 };
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += if bytes[i] == b'\\' { 2 } else { 1 };
+            }
+            i = (i + 1).min(bytes.len());
+            tokens.push(&source[start..i]);
+            continue;
+        }
+        if b == b'\'' {
+            // A character literal ('a', '\n', '\u{1F600}'), or a lifetime ('a).
+            let rest = &source[i + 1..];
+            let close = if let Some(escaped) = rest.strip_prefix('\\') { escaped.find('\'').map(|n| n + 2) } else { rest.char_indices().nth(1).filter(|(_, c)| *c == '\'').map(|(n, _)| n + 1) };
+            match close {
+                Some(n) => i += n + 1,
+                None => {
+                    i += 1;
+                    while i < bytes.len() && ident(bytes[i]) {
+                        i += 1;
+                    }
+                }
+            }
+            tokens.push(&source[start..i]);
+            continue;
+        }
+        if ident(b) {
+            while i < bytes.len() && ident(bytes[i]) {
+                i += 1;
+            }
+            tokens.push(&source[start..i]);
+            continue;
+        }
+        i += source[i..].chars().next().map_or(1, char::len_utf8);
+        tokens.push(&source[start..i]);
+    }
+    tokens
 }
 
 /// Rule 8: every implementation that recompiles more than `limit` crates,
@@ -426,6 +579,7 @@ pub fn load(root: &Path) -> Result<(Vec<Crate>, Options), String> {
         contract_allow: style["contract-allow"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
         feature_folders: style["folders"].as_str() == Some("features"),
         impl_recompile_limit: style["impl-recompile-limit"].as_u64().map(|limit| limit as usize),
+        assembly_token_limit: style["assembly-token-limit"].as_u64().map(|limit| limit as usize),
     };
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let folder_of = |p: &Value| Path::new(p["manifest_path"].as_str().unwrap_or_default()).parent().unwrap_or(Path::new("")).to_path_buf();
@@ -452,7 +606,8 @@ pub fn load(root: &Path) -> Result<(Vec<Crate>, Options), String> {
                 let shown = file.strip_prefix(&root).unwrap_or(file).to_string_lossy().into_owned();
                 scan(text, &shown, &name.replace('-', "_"), &idents, &declared, &mut reexports, &mut statics);
             }
-            Crate { name, kind, dir, workspace_deps, external_deps, no_std, reexports, statics }
+            let tokens = sources.iter().map(|(_, text)| code_tokens(text)).sum();
+            Crate { name, kind, dir, workspace_deps, external_deps, no_std, reexports, statics, tokens }
         })
         .collect();
     Ok((crates, options))
@@ -517,6 +672,9 @@ pub fn check_all(root: &Path, crates: &[Crate], options: &Options) -> Vec<String
     }
     if let Some(limit) = options.impl_recompile_limit {
         errors.extend(over_limit(crates, &now, limit));
+    }
+    if let Some(limit) = options.assembly_token_limit {
+        errors.extend(over_assembly_limit(crates, limit));
     }
     errors
 }
@@ -739,5 +897,32 @@ mod tests {
         let (mut reexports, mut statics) = (Vec::new(), Vec::new());
         scan(source, "src/lib.rs", "music", &workspace, &declared, &mut reexports, &mut statics);
         assert_eq!(reexports, [("lyrics".to_string(), "src/lib.rs:7".to_string())], "only `::lyrics` names the crate");
+    }
+
+    /// Rule 9's measure: code, not comments or formatting; a literal is
+    /// one; the item after `#[cfg(test)]` isn't counted.
+    #[test]
+    fn tokens_are_code_whatever_its_formatting() {
+        let code = "fn f(a: u32) -> u32 { a + 1 }";
+        assert_eq!(code_tokens(code), 15, "`->` is two marks");
+        let spread = "fn f(\n    a: u32,\n) -> u32 {\n    // add one\n    /* a /* nested */ note */ a + 1\n}\n";
+        assert_eq!(code_tokens(spread), 16, "the same, a trailing comma more: comments and lines are free");
+        assert_eq!(code_tokens(r##"let s = "a { } \" ;"; let r = r#"x " y"#; let c = '}'; let l: &'a str;"##), 22);
+        let tested = "fn f() {}\n#[cfg(test)]\nmod tests { fn g() { let x = { 1 }; } }\nfn h() {}";
+        assert_eq!(code_tokens(tested), 12, "the test module isn't counted, and what follows it is");
+        assert_eq!(code_tokens("#[cfg(test)]\nuse std::fmt;\nfn h() {}"), 6, "a test-only `use` is one item");
+    }
+
+    /// Rule 9: only an assembly is capped, and only past the limit.
+    #[test]
+    fn an_assembly_past_its_token_limit_fails() {
+        let crates = vec![
+            Crate { tokens: 120, ..krate("engine", Kind::Assembly, &[]) },
+            Crate { tokens: 100, ..krate("thin", Kind::Assembly, &[]) },
+            Crate { tokens: 5_000, ..krate("dsp", Kind::Library, &[]) },
+        ];
+        let errors = over_assembly_limit(&crates, 100);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].starts_with("engine: an assembly with 120 tokens of its own code, more than assembly-token-limit (100)"), "{}", errors[0]);
     }
 }
