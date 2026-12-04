@@ -459,3 +459,19 @@ Owed, all from the Signal branch (#1143): `cargo xtask layout` reports 71 proble
 Also found: share preparation no longer writes a peaks file beside the media (#1142; one assertion commented out with the issue number). The Buffer Guard live-note timing test in `midi_in` failed once under load and passed on re-run.
 
 Not merged: `rw/one-test-binary`, `rw/ahead-engine` (one commit). `main` is untouched; the owner has not said whether it becomes the rewrite.
+
+## Three steps merged, 2026-12-04 (`rewrite` at `ebc54255b`, 414 crates)
+
+Merged and gated together (workspace check clean; `cargo xtask layout`: 414 crates, every rule holds; the touched crates' tests and `studio-engine`; `just reference` unchanged: plain 7 of 7, prepared 4 of 7, old placement 5 of 7, as opened 0 of 7, 0 wrong):
+
+- **`rw/ignition-show` `5cd73f112`**: lighting items in the arrangement named and coloured for what they play, trims drawn where they play, fades; the 3D viewer's GPU fault (shadow maps re-laid when a light went dark) fixed. Not checked by eye in the Studio window.
+- **`rw/signal-in-studio` `da531f04b`**: Signal Live is a screen of Studio (`studio signal`, the "Signal Live" screenset); the rig is a track's Signal fx in the one engine, patches inside the fx (the owner's answer), `apps/signal-live` removed. This clears #1143: layout holds and `no_allocation` is green. Only run offline or on the null device; the owner's interface, the fade by ear and the foot controller are unchecked.
+- **`rw/score-items` through `2814ba84b`** (worker still going): the orchestra as its own session (`just studio-orchestra`), MIDI items engraved in the arrangement by zoom, the Score screenset, concert pitch, a track's height saved with the song.
+
+Merge notes: both new screensets kept (Signal Live +7, Score +8); `ACTION-SERVED.md` regenerated; `lighting-track.png` retaken (the Concert pitch toggle and the staff on the Keys item are the whole difference; the Lights track was identical). In the full run three tests failed: that stale table, that snapshot, and `input_monitoring::disarming_returns_the_track_ahead_without_a_click_of_its_own`, which passed three times alone (a timing test under load, like `midi_in` and the null-device dropout test the Signal worker saw).
+
+Started: **visual items** (#1144, `rw/visual-items` on airlock): pictures in arrangement items (the lighting item's colour strip from the engine's evaluator, animated effects, video filmstrips, image items) with the arrangement's frame times as the bar. First step pushed (`021ad4a2`, the strip maker); the whole show's evaluator costs 3.66 s per edit today and has to come down before the canvas uses it.
+
+Waiting on the owner: whether a Signal profile (stacks, switch grid, macros) lives in the session or stays a file; whether `main` becomes the rewrite.
+
+Disk on thebattleship: the dev drive reached 3.2 GB free; the `target` of five merged idle worktrees removed (49 GB free after). `wt/studio-rw-frame-presence-tools/target` (293 GB as measured) is merged and idle and left in place.
