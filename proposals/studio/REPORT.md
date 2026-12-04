@@ -486,3 +486,20 @@ No conflicts. Gate: check clean; layout 414 crates, every rule holds; 1714 passe
 Started: **the Merry and Bright setlist in Studio** (`rw/setlist-bar` on thebattleship): the five songs imported from the owner's RPPs into a working folder outside the repo, old Studio's top setlist bar, each song's `.kf` chart in its session, then a three-monitor screenset (arrangement in the middle, chart and lyrics on the left portrait monitor, mixer or Ignition on the right). The patch change item (generic, mapped to a rig) is the Signal worker's next step.
 
 Removed for space: `wt/studio-rw-frame-presence-tools/target` (merged, idle; its saved bench logs went with it). 220 GB free after.
+
+## 2026-12-04, later (`rewrite` at `7501ee6cc`, 416 crates)
+
+Merged and gated since `55d5af3ee`: `rw/score-items` through `dde104c5e` (the chart's parts on their own tracks, the whole chart on its folder called Chart), `rw/visual-items` `38065abc3` (lighting items drawn as colour strips through a picture path in the canvas, #1144 step 1), `rw/setlist-bar` `5cf026fdf` (`just setlist-import`, each song's `.kf` laid into its session, `just setlist`). Both gates clean: 754 and 450 tests, none failing; layout every rule holds; reference unchanged.
+
+Owner's decisions today:
+- **Every action executable by an agent: a full MCP server, and Lua scripting**; both possibly in architect so every service gets them. (This answers #1062's open question on an embedded language, and the earlier "Luau location" question.) Worker on airlock, `rw/mcp-and-scripting` + architect `lean/mcp-and-scripting`.
+- **Signal profiles are a library, loaded into the session.** A **patch change item** in the arrangement, generic and mapped to whichever rig is present.
+- **The Ignition control surface is the source of truth**: every look achievable by hand; automation only selects those controls and a hand overrides. Research/plan thread on voyager reads his MyDMX shows (and the auto-busking one) toward programming JT's Senior Recital.
+- **Setlists**: Merry and Bright open in Studio; JT's Senior Recital as a second setlist (one shared session; Out of the Black arrives with its lighting); a setlist switcher in the top bar; a three-monitor screenset (chart and lyrics left, arrangement middle, mixer or the stage viewer right).
+- Build directories may be cleared as needed so long as kache keeps what is needed.
+
+Bug filed: #1146, the metronome clicks at the transport's bpm (120), never the session's tempo map; worker on voyager, `rw/click-tempo`.
+
+Running on the owner's desk from `wt/studio-rw-merge-lighting`: Studio on Merry and Bright with `--dmx-to 127.0.0.1`, and `stage-viz` (room138-cbu) fullscreen on the right monitor. The venue's 3D model and prop models are not on this machine (boxes drawn). Not looked at by the orchestrator.
+
+Still waiting on the owner: whether `main` becomes the rewrite.
