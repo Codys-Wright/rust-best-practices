@@ -443,3 +443,19 @@ All reversible.
 | voyager | 2 | 0 | 0 |
 
 All workers are `claude-opus-5-5`; effort `high` for step 0, the spike and conformance, `medium` for the inventories.
+
+## Consolidation, 2026-12-03 (`rewrite` at `ba847312e`, 409 crates)
+
+One tree now holds the arrangement, Signal and Ignition work. Merged in order:
+
+- `rw/arrangement-speed` (`8bb1e6a5f`), which already held `rw/arrangement-keys`, `rw/which-key-overlay` and `rw/wide-layout`. It built against local checkouts of Frame, Blitz and vendor; those work branches are pushed and pinned (frame `9dbe03a9` on `frame/compiled-pages`, blitz `1c42f3f3` on `fix/pointer-capture`, vendor `a1c8c15a` on `fts/shared-encodings`). Verified after this merge alone: workspace check, layout (407 crates, every rule holds), tests of the 37 touched crates and the engine (1,296 passed), reference tables unchanged. Its frame rates on the golden session are the worker's and the owner's own look at it; I did not run `just golden-bench`.
+- `rw/signal-live` (`ab1fc2c72`): the bass rig built on voyager in an afternoon for a gig. A separate app, `apps/signal-live`.
+- `rw/ignition-show` (`3337bfd48`): the recital show as scenes on lighting tracks. Its worker is still going; later commits are not in.
+
+State of the combined tree: workspace check passes; reference tables unchanged (plain 7 of 7, prepared 4 of 7, as opened 0 of 7, old placement 5 of 7, 0 wrong); tests of the Signal and Ignition crates and the engine 1,195 passed, 1 failed.
+
+Owed, all from the Signal branch (#1143): `cargo xtask layout` reports 71 problems (65 from one cause: a fourth app on the engine), and `studio-engine --test no_allocation` is red because the rig processor is not covered.
+
+Also found: share preparation no longer writes a peaks file beside the media (#1142; one assertion commented out with the issue number). The Buffer Guard live-note timing test in `midi_in` failed once under load and passed on re-run.
+
+Not merged: `rw/one-test-binary`, `rw/ahead-engine` (one commit). `main` is untouched; the owner has not said whether it becomes the rewrite.
