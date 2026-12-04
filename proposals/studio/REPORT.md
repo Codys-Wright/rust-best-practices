@@ -475,3 +475,14 @@ Started: **visual items** (#1144, `rw/visual-items` on airlock): pictures in arr
 Waiting on the owner: whether a Signal profile (stacks, switch grid, macros) lives in the session or stays a file; whether `main` becomes the rewrite.
 
 Disk on thebattleship: the dev drive reached 3.2 GB free; the `target` of five merged idle worktrees removed (49 GB free after). `wt/studio-rw-frame-presence-tools/target` (293 GB as measured) is merged and idle and left in place.
+
+## Two more steps merged, 2026-12-04 (`rewrite` at `55d5af3ee`)
+
+- **`rw/signal-in-studio` `d336289ba`**: Signal profiles live in a library and are loaded into the session; a track's Signal fx holds the whole profile (the owner's answer: a library, loaded into the session, which then needs no library to open).
+- **`rw/score-items` through `d45ac46f7`**: the Master Rhythm row (a chord chart's item engraved along the song), a chart's parts on tracks of their own, the whole chart on its folder, percussion staves with no key.
+
+No conflicts. Gate: check clean; layout 414 crates, every rule holds; 1714 passed, 1 failed (`midi_in::a_note_played_while_the_rest_plays_ahead_sounds_on_its_frame`, the known timing test: 3 of 3 alone); reference unchanged.
+
+Started: **the Merry and Bright setlist in Studio** (`rw/setlist-bar` on thebattleship): the five songs imported from the owner's RPPs into a working folder outside the repo, old Studio's top setlist bar, each song's `.kf` chart in its session, then a three-monitor screenset (arrangement in the middle, chart and lyrics on the left portrait monitor, mixer or Ignition on the right). The patch change item (generic, mapped to a rig) is the Signal worker's next step.
+
+Removed for space: `wt/studio-rw-frame-presence-tools/target` (merged, idle; its saved bench logs went with it). 220 GB free after.
