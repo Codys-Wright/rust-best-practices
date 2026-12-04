@@ -503,3 +503,38 @@ Bug filed: #1146, the metronome clicks at the transport's bpm (120), never the s
 Running on the owner's desk from `wt/studio-rw-merge-lighting`: Studio on Merry and Bright with `--dmx-to 127.0.0.1`, and `stage-viz` (room138-cbu) fullscreen on the right monitor. The venue's 3D model and prop models are not on this machine (boxes drawn). Not looked at by the orchestrator.
 
 Still waiting on the owner: whether `main` becomes the rewrite.
+
+## 2026-12-04, evening (`rewrite` at `a5276b81b`, 435 crates)
+
+Merged and gated since `7501ee6cc`, in order:
+
+- Through `4bf81256a` (428 crates): rounds of `rw/setlist-bar` (the setlist bar in the shell's title bar; a panic on opening a setlist fixed in `21c7fcbf3`), `rw/mixer`, `rw/automation`, `rw/midi-editing`, `rw/mcp-and-scripting`, `rw/signal-in-studio`, `rw/click-tempo` (#1146).
+- `1f62a0a0d`: `rw/mcp-and-scripting` `ae1af1d9b`. `studio look` is now the live window's own picture at its real size, title bar included. It does not capture the GPU arrangement canvas, so it can't prove what the arrangement shows.
+- `36430d3aa`: `rw/automation` (18 commits from voyager), `rw/midi-editing`, `rw/visual-items` `f65a39d9`.
+- `bcc1da0c8`: `rw/usb-dmx` `bdc99fc4f` (a third output kind, a USB serial DMX adapter, #1157).
+- `c1a681856`: `rw/setlist-bar` `64be78099`. The arrangement was empty in the real window (the canvas compared lanes by memory address, which is reused after a free); fixed with a test. Song tabs centred as in old Studio. **Checked on the owner's window by a real screenshot**: Sleigh Ride's audio shows, the tabs are centred, the title bar shows in fullscreen.
+- `a5276b81b`: `rw/lighting-surface` `c05ee67d7` (#1151 lights read, palettes 1a and 1b, the engine's `render` as an op of the generated MCP surface), `rw/follow-timecode` `bd93ad8c7` (#1158: lights follow MIDI clock and a per-song note), `rw/usb-dmx` `10db15bcd` (the setlist's USB option, on-stop #1159). Four conflicts resolved by hand (the engine's action routing keeps both arms; two doc comments; two test files). Gate: check clean; layout 435 crates, every rule holds; 1,279 passed, 1 failed; reference unchanged (plain 7 of 7, prepared 4 of 7, old placement 5 of 7, as opened 0 of 7, 0 wrong).
+
+Red on `rewrite`: `showcase --test interactions`, snapshot `chart-go-to-a-bar` (new items on the chart's part tracks). Red before this merge; with the score worker.
+
+Timing tests that fail under a loaded machine and pass alone: `midi_in` (a note played while the rest plays ahead), the null-device two-second test, `input_monitoring` (disarming), `studio --test old_live_doc` (two joiners).
+
+### The recital
+
+Owner's decisions and facts: the lights go out through a DSD TECH USB-to-DMX adapter (believed an FTDI Open-DMX kind, `0403:6001`; not confirmed, it has not been plugged in); Studio follows Ableton, whose set is one long arrangement; other people's busking show is ideas only, no copy in the tree; Ignition's plan is #1149 (columns of clips pressed by hand, automation selects the same controls, a generator for the recital rather than live auto-busk).
+
+Found: Ableton sends MIDI clock and song position, not timecode, and song position stops at beat 4,096. The set is 9,222 beats, 18 songs, 10 ending past the limit. So Route A is clock plus a MIDI track with one song-long note per song (`studio follow-table` writes the table from the `.als`); Route B is a timecode sender device in Ableton. Recommended: A first. Not chosen by the owner yet.
+
+Wrong today: the recital import made Out Of The Black its own session. The owner says it is in the recital session (about 3,847 s in). With the setlist worker.
+
+Default taken, reversible: "Hold" on stop (#1159) means the last frame sent stays on the wire.
+
+Not done: the recital and the stage desk have not been run on the desk; nothing has been sent to a real fixture.
+
+### Waiting on the owner
+
+Whether `main` becomes the rewrite (he said "bring it all into the main branch"; I read that as `rewrite`). Route A or B. How MIDI reaches the lighting computer. The recital's date. Plugging the adapter in and running the device test. What shows between songs. What else of old Studio's top bar moves into the title bar.
+
+### Machines
+
+voyager unreachable since the afternoon; its automation work is merged. airlock's build disk has about 4.7 GB free, so its workers can't run full tests; the gate here runs them. Studio on the desk was found terminated once (cause unknown) and restarted; it runs from `wt/studio-rw-merge-lighting` on `a5276b81b`.
