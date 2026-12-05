@@ -538,3 +538,40 @@ Whether `main` becomes the rewrite (he said "bring it all into the main branch";
 ### Machines
 
 voyager unreachable since the afternoon; its automation work is merged. airlock's build disk has about 4.7 GB free, so its workers can't run full tests; the gate here runs them. Studio on the desk was found terminated once (cause unknown) and restarted; it runs from `wt/studio-rw-merge-lighting` on `a5276b81b`.
+
+## 2026-12-04, night (`rewrite` at `1ab6d1219`, 437 crates)
+
+Merged and gated since `a5276b81b`, in order:
+
+- `0bae55bae`: `rw/usb-dmx` `3c62b24e7` (`just dmx-usb`, `just dmx-usb-ports`; Hold on stop), `rw/setlist-bar`, `rw/score-items` `cf11cd511`, `rw/follow-timecode` (Route B, MIDI timecode, beside Route A).
+- `b38f5d5d5`: `rw/lighting-surface` `9d279e90` (#1149 steps 2 and 3: the desk, `desk.*`, and the engine playing it, `playback.*`). Five action names collided with existing ones on the first try; the worker renamed them.
+- `9c823b621`: `rw/lighting-surface` `c992c642f` (#1149 step 4: a lane bound to a desk column, clips that press its entries, `lighting_item_read.unreachable`).
+- `806383119`: `rw/setlist-bar` (the tab-switch crash, fit on first open and a view remembered per tab, `--dmx-to ip[:port]`, a section bar per song range, tracks filed by family), `rw/score-items` `60ce500bc` (the chart draws; a form level of detail at fitted zoom), `rw/mixer` (the cursor drawn at the frame being heard).
+- `1ab6d1219`: `rw/setlist-bar` (folders shut on first open, Guide colour, readable track names). Gate: 678 passed, 0 failed.
+
+The reference comparison is unchanged through all of these (plain 7 of 7, prepared 4 of 7, old placement 5 of 7, as opened 0 of 7, 0 wrong). `showcase --test interactions` is green again.
+
+### Reported by the owner, and what became of it
+
+- No colours in the section bar: the old table of section colours was never ported. Ported into the importer; both sets re-imported.
+- The chart not drawing on the Chart track: a tempo point 15 µs past a barline made a zero-length bar. Bars shorter than a 64th are skipped; at a zoom that fits the song the chart draws its form. Seen on the real window.
+- A crash on clicking another song's tab while playing: the setlist bar held a read of the set across the switch. Fixed with a test.
+- "The audio is a quarter note behind the cursor; starting at the chorus I hear the beat before it": **not reproduced.** The generated tests of playback position pass. The cursor now draws at the frame being heard. Open: needs the song and what he clicks.
+- Drive To LA's tracks organised and coloured as old Studio did: done by family, folders shut on first open. Old Studio has no rule that moves tracks with content to the top; none was added.
+
+### Defaults taken, reversible
+
+Folders shut on first open for every session. The Guide family's colour is slate. A tab's zoom is remembered for the run of the app, not across a restart.
+
+### Disk
+
+The dev drive on thebattleship filled three times and airlock's build disk twice. The cause, found at night: kache holds compiled crates; linked test programs are not in it, and every relink leaves another in `target/debug/deps`. The merge worktree alone held 700 of them, 135 GB. The cache was working throughout (66% of crates from cache over the day).
+
+Removed, each looked at first, nothing building in it: the merge worktree's `target/debug` (twice), the whole `target` of the idle, merged `rw/signal-in-studio` and `rw/midi-editing` worktrees, and `target/debug` of the idle `rw/mixer`, `rw/score-items` and `rw/setlist-bar` worktrees. `kache gc` run three times (the cache's own trim to its limit). Free after: 401 GB. The rule is now in WORKER.md.
+
+Not fixed, the owner's to decide: the cache's limit is 930 GiB on a 1.8 TiB drive that also holds every build directory, and its low-space recovery ran and evicted nothing.
+
+### Not done
+
+The agent path for programming lights (`rw/mcp-and-scripting` `a16c4bfdb`: `lighting.song`, `rig`, `palettes`, `shows`, `start_show`, `place`, `check`, `picture`) passes its own 7 tests; **no agent has used it yet**, so no show has been programmed by one. #1149 step 5 (override until the next clip, the lock), step 1c, a desk screen, and converting the existing shows to presses. The `studio` MCP entry in this session's config points at an older build and does not connect. #1160. The recital and the stage desk on the owner's desk; anything sent to a real fixture.
+

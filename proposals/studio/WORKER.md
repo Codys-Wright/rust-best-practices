@@ -39,6 +39,7 @@ The gate before you report: `cargo check --workspace --all-targets`, `cargo xtas
 ## Hard rules
 - Push only your own branch: `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin rw/<task>`. Never `main` or `rewrite` of any repository. No force push, no branch or tag deleted or rewritten, no PR, no release.
 - Never clear or move the kache build cache. Never set `CARGO_TARGET_DIR` or `RUSTFLAGS`. Target directories are named `target`.
+- Keep your build directory small. kache holds compiled crates, not linked test programs: every relink leaves another one in `target/debug/deps`, and a day of test runs is 50 to 180 GB of them. Check `du -sh target/debug` when you report; past 30 GB (5 GB on the Macs), with nothing building in the worktree, remove that one directory by its literal path after looking at it (the next build restores the crates from kache). Only your own worktree's; never another worktree's, never the kache store.
 - Never print or copy a secret.
 - Nothing about the owner or his projects goes to an outside service. Nothing you build or run contacts a network service.
 - Don't disturb what is running: ports 8191 and 4000, the collector, OpenObserve, anything named drive. No kill by name. Check a port is free before using it; stop what you start.
