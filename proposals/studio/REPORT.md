@@ -604,3 +604,9 @@ Slow frames just after a song loads. Out Of The Black has 234 items where old St
 ### Waiting on the owner
 
 `main` becomes the rewrite ("make main the rewrite"). Route A or B. The recital date. Plugging in the adapter. What shows between songs. The kache limit and its eviction that frees nothing.
+
+### Later on 2026-12-05 (`rewrite` at `effb96838`)
+
+Gate 47 (`rw/lighting-surface` `4391f0e9`, `rw/mcp-and-scripting` `e7e610508`): check clean, layout 440, 921 passed, 0 failed, reference unchanged. The owner's yeses landed: Deep colours at full; the stage camera a stop more open (EV100 6.1 to 5.1, worklight halved); a wheel's orange is #ff8000, so Gold and Amber take orange; the recital library's plain White is Open White in six schemes (Sleeptalker's "White 2" stays Warm, one of its three deliberate whites). A declared finding is saved with the show (`lighting_declare`, `lighting_undeclare`, `lighting_declarations`; stale when its span changes). Found on the way: light-frames' tower test had been red on `rewrite` since `ae6ed42e`; fixed, and the gate now runs light-frames, light-fixture and lighting-item-player with lighting.
+
+The 17 recital shows, reopened on this build: every one checks ok. Seven had their planned dark count-ins (and WORST PART OF YOU its dark tail) declared with the show and were saved. The agents' shows use their own schemes, so the White change does not touch them; Deep and Gold do.
