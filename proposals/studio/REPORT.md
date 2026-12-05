@@ -575,3 +575,32 @@ Not fixed, the owner's to decide: the cache's limit is 930 GiB on a 1.8 TiB driv
 
 The agent path for programming lights (`rw/mcp-and-scripting` `a16c4bfdb`: `lighting.song`, `rig`, `palettes`, `shows`, `start_show`, `place`, `check`, `picture`) passes its own 7 tests; **no agent has used it yet**, so no show has been programmed by one. #1149 step 5 (override until the next clip, the lock), step 1c, a desk screen, and converting the existing shows to presses. The `studio` MCP entry in this session's config points at an older build and does not connect. #1160. The recital and the stage desk on the owner's desk; anything sent to a real fixture.
 
+
+## 2026-12-05 (`rewrite` at `730247d13`, 440 crates)
+
+Merged and gated since `1ab6d1219` (gates 24 to 46, combined at the owner's request: every branch with new commits in one merge, one full run). Last gate: check clean, layout 440 crates, 1,390 passed, 0 failed; reference comparison unchanged (plain 7 of 7, prepared 4 of 7, old placement 5 of 7, as opened 0 of 7, 0 wrong).
+
+- **Agents program lights** (`rw/mcp-and-scripting`): the lens tools (`lighting_song`, `rig`, `palettes`, `brief`, `hits`, `shows`, `start_show`, `add_lane`, `place`, `clear`, `check`, `review`, `picture`, `frame`, `desk_from_rig`, `desk_refresh`, `import_venue`, `convert_show`, `set_scheme`) and the recipe (`features/control/agents/lighting-lens/SKILL.md`). Placements snap to a section edge or marker within 1.5 ms (`7cddcf76`); every refusal comes back with `isError`.
+- **Ignition** (`rw/lighting-surface`): #1149 steps 4, 5 and 1c, the desk screen, venue import with its palettes, desk from the rig, venue by path, drum hits, FX columns that animate, fades per lane, master tint, warm white, the towers' hit column, wheel slots a person would pick.
+- **Setlist** (`rw/setlist-bar`): the recital split into one session per song (owner's correction: it was never one session), Fire's tempo, Drive To LA's bars, Chart under Guide, joined marker labels.
+- **Preloading and timecode** (`rw/follow-timecode`, #1158, #1160): a setlist opens every song's media, history and players; a switch lands mix and position on one block (11 to 13 ms unlit, 15 to 75 ms into Out Of The Black); 4.3 GB for 18 songs; per-song timecode following; incremental cook; the show's clock starts per song (#1160).
+
+Gate fixes by me: the set-copy test no longer adds a duplicate Red (the venue brings it); the fresh-song test's intro gets its own look.
+
+### A real-time fault, found and fixed
+
+show-engine's `no_alloc` test failed on `rewrite` with about 95,000 allocations: the wheel-slot pick (`d458f8298`) collected a `Vec` for every wheel fixture every frame. Fixed in one pass (`2939de77`). My gate had not run show-engine; it now does whenever lighting changes. That test was once marked failed under load while its tests printed ok; alone it passed three times out of three.
+
+### The recital shows
+
+Agents lit all 17 songs that had no show (Out Of The Black keeps its translated one), each through the lens alone: plan, scheme, venue, desk, lanes, presses, hits, then check and review until clean. Scores 6 or 7 of 7 (WORST PART OF YOU 6 of 7). Pictures and 3D stills in `/tmp/recital-shows/`.
+
+The owner said to copy them in: done 2026-12-05. His previous song folders are at `studio-data/recital/backup-2026-12-05-before-shows/` (moved, not deleted). The owner also said yes to: normalising the Deep colours, raising the 3D still's exposure, Gold on the movers' orange slot, and plain "White" in `library/jt-recital.json` meaning Open White (with Ignition).
+
+### Not done
+
+Slow frames just after a song loads. Out Of The Black has 234 items where old Studio has 236. Several sessions have no chart, Hits track or drum onsets; ReaEQ is missing in many. Room 138's real audience position (the venue's guess is used). Nothing has been sent to a real fixture.
+
+### Waiting on the owner
+
+`main` becomes the rewrite ("make main the rewrite"). Route A or B. The recital date. Plugging in the adapter. What shows between songs. The kache limit and its eviction that frees nothing.
