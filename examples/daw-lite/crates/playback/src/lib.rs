@@ -7,6 +7,8 @@
 use timeline::Timeline;
 
 /// Whatever plays the timeline.
+// conformance:none. One implementation (clip-player), tested in its crate;
+// the fake the macro makes has no behaviour to check.
 #[architect::service(fake)]
 pub trait Playback {
     /// Play this timeline from now on. Call it whenever the document

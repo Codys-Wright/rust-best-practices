@@ -40,6 +40,8 @@ impl MidiEvent {
 
 /// Where a processor sends MIDI. Called on the audio thread, so an
 /// implementation must not allocate, lock or block.
+// conformance:none. Sending is the whole promise, and only a device can
+// show it was sent; midi-port's tests check what it writes.
 pub trait MidiOut {
     fn send(&mut self, event: MidiEvent);
 }

@@ -5,7 +5,7 @@
 resolver = "3"
 members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
-    "crates/timeline", "crates/timeline-doc", "crates/timeline-fake", "crates/gossip-link",
+    "crates/timeline", "crates/timeline-doc", "crates/timeline-fake", "crates/timeline-conformance", "crates/gossip-link",
     "crates/midi", "crates/clip-player", "crates/playback", "crates/telemetry",
     "apps/assembly", "apps/session", "apps/session-assembly", "apps/server", "apps/cli", "apps/ui", "apps/web", "apps/desktop",
     "xtask",
@@ -14,7 +14,7 @@ members = [
 # and the desktop app needs the system's webview (`cargo run -p desktop`).
 default-members = [
     "crates/transport", "crates/midi-clock", "crates/transport-engine", "crates/osc-out", "crates/midi-port",
-    "crates/timeline", "crates/timeline-doc", "crates/timeline-fake", "crates/gossip-link",
+    "crates/timeline", "crates/timeline-doc", "crates/timeline-fake", "crates/timeline-conformance", "crates/gossip-link",
     "crates/midi", "crates/clip-player", "crates/playback", "crates/telemetry",
     "apps/assembly", "apps/session", "apps/session-assembly", "apps/server", "apps/cli",
     "xtask",
@@ -41,6 +41,7 @@ assembly = { path = "apps/assembly" }
 session = { path = "apps/session" }
 session-assembly = { path = "apps/session-assembly" }
 timeline-fake = { path = "crates/timeline-fake" }
+timeline-conformance = { path = "crates/timeline-conformance" }
 ui = { path = "apps/ui" }
 gossip-link = { path = "crates/gossip-link" }
 midi = { path = "crates/midi" }
