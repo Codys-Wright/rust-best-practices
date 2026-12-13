@@ -24,14 +24,17 @@ Every crate is exactly one kind, declared in its manifest (`[package.metadata.st
 | contract | values, actions, the rule for each action, errors, service traits. `no_std`, bare name (`transport`) | contracts |
 | library | pure code | contracts, libraries |
 | implementation | does a contract's job (`transport-engine`, `timeline-doc`) | contracts, libraries |
+| fake | an in-memory implementation, for tests | contracts, libraries (and is allowed in anyone's `[dev-dependencies]`) |
+| conformance | a contract's promises, as `suite!` every implementation runs (`timeline-conformance`) | contracts, libraries (and only from `[dev-dependencies]`) |
 | ui (a screen) | UI for one idea | contracts, libraries, ui |
-| assembly | names implementations and wires them. No logic | all of the above |
-| app | a binary | assemblies, ui, libraries, contracts |
+| assembly | names implementations and wires them, for one app on one platform. No logic | all of the above |
+| app | a binary | its own assemblies, ui, libraries, contracts |
 
-- Does `cargo xtask layout` pass? It checks the table above, that contracts are `no_std`, that no crate `pub use`s another workspace crate, that nothing outside an app holds a process-wide instance, the folders, and the budget. A workspace without it: add it (`layout = { path or git to tools/layout }`, one line in xtask's `main`).
+- Does `cargo xtask layout` pass? It checks the table above, that contracts are `no_std`, that no crate `pub use`s another workspace crate, that nothing outside an app holds a process-wide instance, the folders, conformance, the budget, and the per-build cap on implementations. A workspace without it: add it (`layout = { path or git to tools/layout }`, one line in xtask's `main`).
 - Did a count in `layout-budget.txt` go up? Then the commit says why, and `cargo xtask layout --record` was run on purpose.
 - Is every **implementation used by assemblies only**? Measure: `touch` its `lib.rs`, rebuild the apps, count `Compiling` lines. Yes is itself, an assembly and the apps.
-- Is it in `features/<area>/<feature>/`, named for what a person would call it, with what an area shares in `shared/`?
+- Is it in `features/<area>/<feature>/`, named for what a person would call it, with what an area shares in `shared/`? Shared across apps (the song document, sync) it's still filed by domain, never under the app that first needed it.
+- **Several apps:** is each app `apps/<app>/` (one binary package, platform from the target) with its wiring in `apps/<app>/<platform>-assembly/`? Does each app use only its own assemblies, and never another app? One app inside another (Signal in Session) goes through a contract the host defines, implemented in a feature crate the host's assembly names.
 - New crate: was it made with `cargo xtask new <kind> <name>`?
 
 Read: `getting-started/crate-layout.md`, `getting-started/builds.md`, `getting-started/adding-a-feature.md`.

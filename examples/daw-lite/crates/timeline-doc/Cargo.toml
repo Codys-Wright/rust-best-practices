@@ -11,3 +11,6 @@ kind = "impl"
 [dependencies]
 timeline.workspace = true
 loro.workspace = true
+
+[dev-dependencies]
+timeline-conformance.workspace = true

@@ -29,7 +29,7 @@ In Studio before this layout, two methods added to the engine's plugin trait in 
 | **Contract** (the bare name: `transport`) | Traits, the types they use, their error enums | Other contracts, small value-type crates, `serde`/`facet`, `thiserror` | Anyone |
 | **Implementation** (`transport-engine`, `transport-reaper`, `users-sqlite`, …) | One implementation of a contract | Contracts, and self-contained libraries | **Only** the assembly crate, and its own tests |
 | **Fake** (`transport-fake`) | An in-memory implementation for tests and demos | Its contract | Tests (`[dev-dependencies]`), demo apps |
-| **Assembly** (`apps/<app>/assembly`) | Builds every service and hands each its dependencies | Everything it wires | The app's binaries |
+| **Assembly** (`apps/<app>/<platform>-assembly`) | Builds every service and hands each its dependencies, for one app on one platform | Everything it wires | That app's binaries |
 
 A fifth kind is fine to depend on from anywhere: a **self-contained library**, such as a DSP filter, a parser or a codec. It's code, but it knows nothing about the app and rarely changes shape, so it's used directly, not as a service.
 
@@ -45,9 +45,11 @@ crates/
     edit-fake/
 apps/
   studio/
-    assembly/            builds every service, wires them together
-    src/main.rs          config, then assembly::build(), then run
+    src/main.rs          config, then the assembly's build(), then run
+    desktop-assembly/    builds every service, wires them together
 ```
+
+An app on several platforms has an assembly per platform, and several apps share the crates in `crates/` (or `features/`): see [Several apps, several platforms](#several-apps-several-platforms).
 
 ## Naming
 
@@ -225,6 +227,57 @@ edit-engine = { workspace = true }
 | A new method on a widely used trait | its dependents and every implementation (rare, and reviewed) |
 | A shared value type (`ProjectId`) | everything above it. Keep these crates tiny and stable |
 
+## Several apps, several platforms
+
+A product family (Studio's is four apps: FastTrackStudio, Session, Ignition and Signal, each on desktop, the web and iOS) is the same layout, repeated per app, over one shared set of features:
+
+```text
+features/<area>/<feature>/…     every contract, implementation and screen. Shared by any app that wants it
+apps/
+  session/                      the app: one binary package, Dioxus.toml, main() per platform
+    desktop-assembly/           names the desktop implementations       (package session-desktop-assembly)
+    ios-assembly/               names the iOS ones
+    web-assembly/               names the web ones
+    web-engine/                 another program Session ships: the AudioWorklet engine, kind app
+  ignition/
+    desktop-assembly/  ios-assembly/  web-assembly/
+  signal/ …
+  fasttrackstudio/ …
+```
+
+Each choice, and why:
+
+**An assembly per app *and* per platform, as its own crate,** not one assembly with a cargo feature per platform.
+
+- *A crate's edges are checked; a feature's aren't.* `session-web-assembly` depending on `sound-card` is a line in its manifest the layout tool reads. In a single assembly behind `#[cfg(feature = "web")]` it's an optional dependency nobody can see is wrong.
+- *Features unify.* `cargo check --workspace` and `--all-features` turn on every feature at once, so one assembly with `desktop` and `web` tries to build the native and the browser implementations together. Separate crates are built only for the target that asks for them.
+- *It costs no extra rebuilds.* You build one app on one platform at a time, and in that build an edit to an implementation recompiles the implementation, one assembly and the binary either way.
+- *An agent finds it.* "How is Session wired on the web?" has one answer: `apps/session/web-assembly/`.
+
+Platforms that are wired the same share an assembly, named for what it covers (`native-assembly` for desktop and iOS). A small difference goes inside it as `#[cfg(target_os = "ios")]`; a second assembly is worth it once the lists differ.
+
+**One binary package per app, its platform chosen by the target.** The app is `apps/<app>/`, with its `Dioxus.toml`, so `dx bundle --platform web|ios|desktop` builds it from one place. Its manifest takes each assembly for its target only:
+
+```toml
+# apps/session/Cargo.toml
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+session-web-assembly.workspace = true
+[target.'cfg(target_os = "ios")'.dependencies]
+session-ios-assembly.workspace = true
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+session-desktop-assembly.workspace = true
+```
+
+and `main` is a few lines per platform under the same `cfg`s. Another program the app ships (a web worker, a page served beside the app, a helper process) is a sibling folder, `apps/<app>/<program>/`, of kind app, on the same assemblies.
+
+**Shared features live by domain, never by app.** The song document, the transport and the sync between devices are Session's domain, so they're `features/session/…`: Ignition and Signal depend on their contracts, and their assemblies name the implementation they want (the follower on a phone, the leader on the stage computer). Nothing in `features/` is named after the app that first needed it, and an app's own screens are ui crates in `features/` like any other. `apps/` holds wiring and binaries only, so "is this shared?" never depends on where it was written.
+
+**One app embeds another through a contract the host defines.** Signal loads inside Session as a track insert. Session says what an insert is (a contract, `track-insert`); Signal implements it in a feature crate (`signal-insert`, an implementation over Signal's own contracts) and offers its screen as a ui crate. Session's assemblies name `signal-insert` and the implementations it needs, as they name anything else. Session never depends on `apps/signal/` (not its binary, not its assemblies), so Signal's wiring can change without Session noticing, and Session's build carries only the part of Signal it hosts. The cost is that two assemblies list the same implementations. A list is cheap, and the tool holds both builds to the same limit.
+
+**What one edit costs, per build.** An implementation that four apps use sits under four assemblies and four binaries in the workspace: eight crates when you run `cargo check --workspace`. In the build you're running it's two: its assembly and the binary. So the tool caps the second number (`impl-recompile-limit`, measured in each app's build) and records the first in the budget, where a rise still needs a reason. Two things push the per-build number over: an app built on another app, and an assembly built on another assembly, which are the two shortcuts a split into apps is tempted by.
+
+The tool checks all of it when the workspace turns on folders: an assembly sits in `apps/<app>/`, named `<platform>-assembly`; an app uses only the assemblies in its own folder; and an implementation recompiles at most `impl-recompile-limit` crates in any one app's build.
+
 ## Enforcing the layout
 
 A layout that's only written down erodes one reasonable-looking dependency at a time. So it's checked, by `cargo xtask layout`, in every workspace that follows this guide. The rules are one shared tool (`tools/layout` in the style guide's repository), so every repository runs the same check.
@@ -233,7 +286,7 @@ Each crate says what it is:
 
 ```toml
 [package.metadata.style]
-kind = "contract"   # contract | library | impl | fake | ui | assembly | app | tool
+kind = "contract"   # contract | library | impl | fake | conformance | ui | assembly | app | tool
 ```
 
 and the check fails on any of these:
@@ -244,8 +297,11 @@ and the check fails on any of these:
 | **Contracts** are `#![no_std]` and `#![forbid(unsafe_code)]`, with outside dependencies from an allow-list | a contract that quietly needs a runtime |
 | **No facades.** A crate doesn't `pub use` another workspace crate | "the API crate" that re-exports the engine |
 | **No process-wide instance.** Outside apps, no `static` holding a lock or a once-cell | `Daw::get()`: a dependency no manifest shows |
-| **Folders**, when the workspace turns it on: `foundation/<crate>`, `features/<area>/<feature>/<crate>`, `apps/<crate>` | a crate in a folder that says it's something else |
+| **Folders**, when the workspace turns it on: `foundation/<crate>`, `features/<area>/<feature>/<crate>`, `apps/<app>` for an app, `apps/<app>/<platform>-assembly` for its wiring | a crate in a folder that says it's something else; an assembly no app owns |
+| **Own wiring.** With folders on, an app uses only the assemblies in its own folder | Ignition built on Session's desktop wiring instead of a contract |
+| **Conformance.** Whoever implements a contract's trait runs `<contract>-conformance`'s `suite!` in its tests, or the trait says `// conformance:none.` and why | a second implementation that quietly keeps different promises |
 | **The budget.** How many crates each crate recompiles is recorded, and may only go up on purpose | the slow widening nobody decided on |
+| **The cap**, when the workspace sets `impl-recompile-limit`: an implementation recompiles at most that many crates in any one app's build | an app on an app, an assembly on an assembly |
 
 | A crate of kind | may depend on |
 |---|---|
@@ -253,11 +309,12 @@ and the check fails on any of these:
 | library | contracts, libraries |
 | impl | contracts, libraries |
 | fake | contracts, libraries |
+| conformance | contracts, libraries |
 | ui | contracts, libraries, ui |
 | assembly | contracts, libraries, impls, fakes, ui |
 | app | contracts, libraries, ui, assemblies |
 
-A fake is also allowed in anyone's tests. An implementation is allowed in nobody's but an assembly's, tests included.
+A fake is also allowed in anyone's tests, and a conformance suite only there. An implementation is allowed in nobody's but an assembly's, tests included. An app's assemblies are its own: the ones in its folder.
 
 **The budget** is a file, `layout-budget.txt`, written by `cargo xtask layout --record`: one line per crate with how many others recompile when it's edited. From then on the check fails when a number goes up. Two things it caught in daw-lite, both by making the mistake on purpose:
 

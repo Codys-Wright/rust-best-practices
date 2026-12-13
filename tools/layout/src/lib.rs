@@ -4,14 +4,16 @@
 //!
 //! ```toml
 //! [package.metadata.style]
-//! kind = "contract"   # contract | library | impl | fake | ui | assembly | app | tool
+//! kind = "contract"   # contract | library | impl | fake | conformance | ui | assembly | app | tool
 //! ```
 //!
 //! and `cargo xtask layout` fails on anything the layout doesn't allow:
 //!
 //! 1. **Edges.** Each kind may depend only on the kinds in [`may_depend_on`].
 //!    The line that matters most: an implementation is used by assemblies
-//!    and nothing else.
+//!    and nothing else. With folders on, an app also uses only its own
+//!    assemblies (the ones in its folder): one app embeds another through
+//!    feature crates, never through the other app's wiring.
 //! 2. **Contracts** are `#![no_std]` and `#![forbid(unsafe_code)]`, and their
 //!    outside dependencies are on the workspace's `contract-allow` list.
 //! 3. **No facades.** A crate doesn't `pub use` another workspace crate.
@@ -19,10 +21,22 @@
 //! 4. **No process-wide instance.** Outside apps, no `static` holding a lock
 //!    or a once-cell. A crate is handed what it needs.
 //! 5. **Folders**, when the workspace opts in: `foundation/<crate>`,
-//!    `features/<area>/<feature>/<crate>`, `apps/<crate>`.
+//!    `features/<area>/<feature>/<crate>`, and per app `apps/<app>` (its
+//!    binary), `apps/<app>/<platform>-assembly` (its wiring on one
+//!    platform), `apps/<app>/<program>` (another program it ships).
 //! 6. **The budget.** `layout-budget.txt` records how many crates each crate
-//!    recompiles. A count that goes up fails, until someone records it on
-//!    purpose (`cargo xtask layout --record`) and says why.
+//!    recompiles ([`rebuilds`]). A count that goes up fails, until someone
+//!    records it on purpose (`cargo xtask layout --record`) and says why.
+//! 7. **Conformance.** Every crate that implements a contract's trait runs
+//!    the contract's suite (`<contract>-conformance`, kind `conformance`),
+//!    and every implemented trait has one, or says why not
+//!    (`// conformance:none.` above it). See [`conformance`].
+//! 8. **A cap on implementations**, when the workspace sets one: an
+//!    implementation that recompiles more crates than `impl-recompile-limit`
+//!    in any one app's build fails, whatever the budget file says
+//!    ([`over_limit`]). Several apps may share an implementation, each
+//!    through its own assembly; what's capped is what one edit costs the
+//!    build you're running.
 //!
 //! Options, in the workspace's root manifest:
 //!
@@ -30,19 +44,33 @@
 //! [workspace.metadata.style]
 //! contract-allow = ["serde", "thiserror"]   # outside crates a contract may use
 //! folders = "features"                        # turn on rule 5
+//! impl-recompile-limit = 3                    # turn on rule 8
 //! ```
 //!
+//! A workspace member is known by its folder, not its name: a member called
+//! `time` is not crates.io's `time`, which another member may depend on.
+//!
 //! The rules are pure functions over a small model ([`Crate`]), so they're
-//! tested without a workspace.
+//! tested without a workspace. An xtask with a rule of its own loads once
+//! and adds to the list:
+//!
+//! ```ignore
+//! let (crates, options) = layout::load(root)?;
+//! let mut errors = layout::check_all(root, &crates, &options);
+//! errors.extend(my_rule(&crates));
+//! layout::report(crates.len(), &errors)
+//! ```
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 
 use serde_json::Value;
+
+pub mod conformance;
 
 const BUDGET_FILE: &str = "layout-budget.txt";
 /// On a line (or the one above) to allow one exception, with the reason after it.
@@ -54,6 +82,8 @@ pub enum Kind {
     Library,
     Impl,
     Fake,
+    /// A contract's promises, as tests every implementation runs.
+    Conformance,
     Ui,
     Assembly,
     App,
@@ -67,6 +97,7 @@ impl Kind {
             "library" => Kind::Library,
             "impl" => Kind::Impl,
             "fake" => Kind::Fake,
+            "conformance" => Kind::Conformance,
             "ui" => Kind::Ui,
             "assembly" => Kind::Assembly,
             "app" => Kind::App,
@@ -81,6 +112,7 @@ impl Kind {
             Kind::Library => "library",
             Kind::Impl => "impl",
             Kind::Fake => "fake",
+            Kind::Conformance => "conformance",
             Kind::Ui => "ui",
             Kind::Assembly => "assembly",
             Kind::App => "app",
@@ -90,7 +122,8 @@ impl Kind {
 }
 
 /// The whole design in one table: what a crate of each kind may depend on.
-/// A fake is also allowed from anyone's tests (see [`check`]).
+/// A fake is also allowed from anyone's tests, and a conformance suite
+/// only from tests (see [`check`]).
 pub fn may_depend_on(kind: Kind) -> &'static [Kind] {
     use Kind::*;
     match kind {
@@ -98,6 +131,7 @@ pub fn may_depend_on(kind: Kind) -> &'static [Kind] {
         Library => &[Contract, Library],
         Impl => &[Contract, Library],
         Fake => &[Contract, Library],
+        Conformance => &[Contract, Library],
         Ui => &[Contract, Library, Ui],
         Assembly => &[Contract, Library, Impl, Fake, Ui],
         App => &[Contract, Library, Ui, Assembly],
@@ -129,11 +163,14 @@ pub struct Options {
     pub contract_allow: Vec<String>,
     /// Check that each crate is in the folder its kind belongs in.
     pub feature_folders: bool,
+    /// The most crates an implementation may recompile (rule 8).
+    pub impl_recompile_limit: Option<usize>,
 }
 
 /// Every way the workspace breaks the layout. Empty means it follows it.
 pub fn check(crates: &[Crate], options: &Options) -> Vec<String> {
     let kinds: BTreeMap<&str, Option<Kind>> = crates.iter().map(|c| (c.name.as_str(), c.kind)).collect();
+    let by_name: BTreeMap<&str, &Crate> = crates.iter().map(|c| (c.name.as_str(), c)).collect();
     let mut errors = Vec::new();
 
     for c in crates {
@@ -153,10 +190,13 @@ pub fn check(crates: &[Crate], options: &Options) -> Vec<String> {
         }
         for (dep, dev) in &c.workspace_deps {
             let Some(Some(dep_kind)) = kinds.get(dep.as_str()).copied() else { continue };
-            // A fake is for tests: anyone's but a contract's.
-            let test_fake = *dev && dep_kind == Kind::Fake && kind != Kind::Contract;
-            if !(may_depend_on(kind).contains(&dep_kind) || test_fake) {
+            // A fake or a suite is for tests: anyone's but a contract's.
+            let for_tests = *dev && matches!(dep_kind, Kind::Fake | Kind::Conformance) && kind != Kind::Contract;
+            if !(may_depend_on(kind).contains(&dep_kind) || for_tests) {
                 errors.push(format!("{} ({}) -> {dep} ({}): not allowed. A {} may depend on: {}", c.name, kind.name(), dep_kind.name(), kind.name(), names(may_depend_on(kind))));
+            } else if options.feature_folders && kind == Kind::App && dep_kind == Kind::Assembly && foreign_assembly(c, by_name[dep.as_str()]) {
+                let (mine, theirs) = (app_of(&c.dir).unwrap_or_default(), app_of(&by_name[dep.as_str()].dir).unwrap_or_default());
+                errors.push(format!("{} (app) -> {dep} (assembly): another app's wiring. An app uses its own assemblies (apps/{mine}/); to embed {theirs}, its assembly names {theirs}'s implementations, through a contract {mine} defines", c.name));
             }
         }
         for (other, at) in &c.reexports {
@@ -181,44 +221,142 @@ fn names(kinds: &[Kind]) -> String {
 }
 
 /// `foundation/<crate>` (contracts only), `features/<area>/<feature>/<crate>`,
-/// `apps/<crate>` (apps and assemblies), and tools where they like.
+/// `apps/<app>` (an app's binary), `apps/<app>/<platform>-assembly` (its
+/// wiring), `apps/<app>/<program>` (another binary it ships), and tools
+/// where they like.
 fn folder_problem(kind: Kind, dir: &str) -> Option<&'static str> {
     let parts: Vec<&str> = dir.split('/').collect();
     match (kind, parts.as_slice()) {
         (Kind::Tool, _) => None,
-        (Kind::App | Kind::Assembly, ["apps", _]) => None,
-        (Kind::App | Kind::Assembly, _) => Some("apps and assemblies live in apps/<crate>"),
-        (Kind::Contract, ["foundation", _]) => None,
+        (Kind::App, ["apps", _] | ["apps", _, _]) => None,
+        (Kind::App, _) => Some("an app lives in apps/<app>, or apps/<app>/<program> for another program it ships"),
+        (Kind::Assembly, ["apps", _, folder]) if *folder == "assembly" || folder.ends_with("-assembly") => None,
+        (Kind::Assembly, _) => Some("an assembly lives in the app it wires: apps/<app>/<platform>-assembly (or apps/<app>/assembly)"),
+        (Kind::Contract | Kind::Conformance, ["foundation", _]) => None,
         (_, ["foundation", ..]) => Some("foundation/ holds contracts only, one folder deep"),
         (_, ["features", _area, _feature, _crate]) => None,
         (_, ["features", ..]) => Some("a feature's crates live in features/<area>/<feature>/<crate>"),
-        _ => Some("expected foundation/<crate>, features/<area>/<feature>/<crate> or apps/<crate>"),
+        _ => Some("expected foundation/<crate>, features/<area>/<feature>/<crate> or apps/<app>/…"),
     }
 }
 
+/// The app a crate under `apps/` belongs to: `apps/<app>/…` gives `<app>`.
+fn app_of(dir: &str) -> Option<&str> {
+    let mut parts = dir.split('/');
+    (parts.next() == Some("apps")).then(|| parts.next()).flatten()
+}
+
+/// An app uses its own assemblies, the ones in its folder: `session`'s
+/// binary doesn't build on `signal`'s desktop wiring. Only for assemblies
+/// already in an app's folder; one that isn't gets the folder error instead.
+fn foreign_assembly(app: &Crate, assembly: &Crate) -> bool {
+    let nested = assembly.dir.split('/').count() == 3;
+    nested && app_of(&app.dir).is_some() && app_of(&app.dir) != app_of(&assembly.dir)
+}
+
 /// How many other crates recompile when each crate is edited: everything
-/// that depends on it, directly or not. Tests don't count.
+/// that depends on it, directly or not.
+///
+/// A dev-dependency counts the crate whose tests use it, and stops there:
+/// its tests are rebuilt, but nothing is built on a crate's tests. So an
+/// implementation used only by an assembly's tests costs that one
+/// assembly, not nothing, and a conformance suite (used only from tests)
+/// counts once and passes nothing on.
 pub fn rebuilds(crates: &[Crate]) -> BTreeMap<String, BTreeSet<String>> {
-    let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut users: BTreeMap<&str, Vec<(&str, bool)>> = BTreeMap::new();
     for c in crates {
         for (dep, dev) in &c.workspace_deps {
-            if !dev {
-                users.entry(dep.as_str()).or_default().push(c.name.as_str());
-            }
+            users.entry(dep.as_str()).or_default().push((c.name.as_str(), *dev));
         }
     }
     crates
         .iter()
         .map(|c| {
-            let (mut seen, mut todo) = (BTreeSet::new(), vec![c.name.as_str()]);
+            let (mut seen, mut passed, mut todo) = (BTreeSet::new(), BTreeSet::new(), vec![c.name.as_str()]);
             while let Some(next) = todo.pop() {
-                for user in users.get(next).into_iter().flatten() {
-                    if seen.insert(user.to_string()) {
+                for &(user, dev) in users.get(next).into_iter().flatten() {
+                    if user == c.name {
+                        continue; // its own tests, through a crate built on it
+                    }
+                    seen.insert(user.to_string());
+                    if !dev && passed.insert(user) {
                         todo.push(user);
                     }
                 }
             }
             (c.name.clone(), seen)
+        })
+        .collect()
+}
+
+/// Each app's build: the app and every crate it's built from (normal
+/// dependencies, followed all the way down; tests aren't part of a build).
+pub fn builds(crates: &[Crate]) -> BTreeMap<String, BTreeSet<String>> {
+    let deps: BTreeMap<&str, Vec<&str>> = crates.iter().map(|c| (c.name.as_str(), c.workspace_deps.iter().filter(|(_, dev)| !dev).map(|(d, _)| d.as_str()).collect())).collect();
+    crates
+        .iter()
+        .filter(|c| c.kind == Some(Kind::App))
+        .map(|app| {
+            let (mut seen, mut todo) = (BTreeSet::from([app.name.clone()]), vec![app.name.as_str()]);
+            while let Some(next) = todo.pop() {
+                for &dep in deps.get(next).into_iter().flatten() {
+                    if seen.insert(dep.to_string()) {
+                        todo.push(dep);
+                    }
+                }
+            }
+            (app.name.clone(), seen)
+        })
+        .collect()
+}
+
+/// What editing `name` recompiles inside one build: the crates of `build`
+/// that are built on it.
+fn recompiles_in(crates: &[Crate], name: &str, build: &BTreeSet<String>) -> BTreeSet<String> {
+    let (mut seen, mut todo) = (BTreeSet::new(), vec![name.to_string()]);
+    while let Some(next) = todo.pop() {
+        for c in crates.iter().filter(|c| build.contains(&c.name) && c.workspace_deps.iter().any(|(d, dev)| !dev && *d == next)) {
+            if seen.insert(c.name.clone()) {
+                todo.push(c.name.clone());
+            }
+        }
+    }
+    seen
+}
+
+/// Rule 8: every implementation that recompiles more than `limit` crates in
+/// one app's build, as a sentence naming them and the build. In a build an
+/// implementation should have one of the app's assemblies and the app's
+/// binary above it; past the limit, the app is built on another app, an
+/// assembly on another assembly, or two assemblies wire the same thing.
+///
+/// Several apps sharing an implementation is the point of shared crates,
+/// and costs each build nothing extra, so the whole workspace's count is
+/// left to the budget (rule 6). An implementation in no app's build (one
+/// only tests use, or a workspace with no apps) is held to the workspace
+/// count.
+pub fn over_limit(crates: &[Crate], rebuilds: &BTreeMap<String, BTreeSet<String>>, limit: usize) -> Vec<String> {
+    let builds = builds(crates);
+    crates
+        .iter()
+        .filter(|c| c.kind == Some(Kind::Impl))
+        .filter_map(|c| {
+            let worst = builds
+                .iter()
+                .filter(|(_, build)| build.contains(&c.name))
+                .map(|(app, build)| (recompiles_in(crates, &c.name, build), Some(app)))
+                .max_by_key(|(set, app)| (set.len(), std::cmp::Reverse(*app)));
+            let (recompiles, app) = worst.unwrap_or_else(|| (rebuilds.get(&c.name).cloned().unwrap_or_default(), None));
+            if recompiles.len() <= limit {
+                return None;
+            }
+            let measured = app.map_or("Measured over the workspace: no app is built from it".to_string(), |app| format!("Measured in {app}'s build"));
+            Some(format!(
+                "{}: an implementation, and editing it recompiles {} crates, more than impl-recompile-limit ({limit}): {}. {measured}: above an implementation should be one of the app's own assemblies and its binary",
+                c.name,
+                recompiles.len(),
+                recompiles.iter().cloned().collect::<Vec<_>>().join(", ")
+            ))
         })
         .collect()
 }
@@ -260,9 +398,24 @@ fn read_budget(text: &str) -> BTreeMap<String, usize> {
 
 // ── reading a real workspace ─────────────────────────────────────────────
 
+/// The modules a source file declares (`mod lyrics;`, `pub(crate) mod time {`).
+fn modules(source: &str) -> impl Iterator<Item = String> + '_ {
+    source.lines().filter_map(|line| {
+        let code = line.trim();
+        let code = code.strip_prefix("pub").map_or(code, |rest| if rest.starts_with('(') { rest.split_once(')').map_or("", |(_, after)| after) } else { rest }).trim_start();
+        let name: String = code.strip_prefix("mod ")?.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        (!name.is_empty()).then_some(name)
+    })
+}
+
 /// What a source file does that the layout forbids: `pub use` of another
 /// workspace crate, and process-wide instances. Stops at the file's tests.
-fn scan(source: &str, file: &str, me: &str, workspace: &BTreeSet<String>, reexports: &mut Vec<(String, String)>, statics: &mut Vec<String>) {
+///
+/// `modules` are the names the crate declares with `mod`: `pub use
+/// lyrics::Line` names its own module, even when a workspace crate is
+/// called `lyrics`. Only `pub use ::lyrics::Line` then means the crate.
+/// (`self::`, `crate::` and `super::` paths never name a crate.)
+fn scan(source: &str, file: &str, me: &str, workspace: &BTreeSet<String>, modules: &BTreeSet<String>, reexports: &mut Vec<(String, String)>, statics: &mut Vec<String>) {
     let mut previous = "";
     for (n, line) in source.lines().enumerate() {
         let code = line.trim();
@@ -272,7 +425,8 @@ fn scan(source: &str, file: &str, me: &str, workspace: &BTreeSet<String>, reexpo
         let allowed = |what: &str| line.contains(&format!("{ALLOW}({what})")) || previous.contains(&format!("{ALLOW}({what})"));
         if let Some(path) = code.strip_prefix("pub use ").or_else(|| code.strip_prefix("pub extern crate ")) {
             let first: String = path.trim_start_matches("::").chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-            if first != me && workspace.contains(&first) && !allowed("re-export") {
+            let own_module = !path.starts_with("::") && modules.contains(&first);
+            if first != me && workspace.contains(&first) && !own_module && !allowed("re-export") {
                 reexports.push((first, format!("{file}:{}", n + 1)));
             }
         }
@@ -296,6 +450,46 @@ fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// One package's dependencies, sorted.
+#[derive(Debug, Default, PartialEq)]
+struct Dependencies {
+    /// Workspace members, each with whether it's a dev-dependency.
+    workspace: Vec<(String, bool)>,
+    /// Normal dependencies from outside the workspace.
+    external: Vec<String>,
+    /// How the package's source names its workspace dependencies, for the
+    /// re-export scan.
+    idents: BTreeSet<String>,
+}
+
+/// Sort `cargo metadata`'s dependency list for one package. A dependency is
+/// a workspace member when its path is a member's folder (`members` maps
+/// folder to package name); a crates.io or git crate that happens to share
+/// a member's name is outside.
+fn dependencies(deps: &[Value], members: &BTreeMap<PathBuf, String>) -> Dependencies {
+    let mut sorted = Dependencies::default();
+    for d in deps {
+        let name = d["name"].as_str().unwrap_or_default();
+        let member = d["path"].as_str().and_then(|path| members.get(&canonical(Path::new(path))));
+        match member {
+            Some(member) => {
+                let dev = d["kind"].as_str() == Some("dev");
+                if !dev {
+                    sorted.idents.insert(d["rename"].as_str().unwrap_or(name).replace('-', "_"));
+                }
+                sorted.workspace.push((member.clone(), dev));
+            }
+            None if d["kind"].is_null() => sorted.external.push(name.to_string()),
+            None => {}
+        }
+    }
+    sorted
+}
+
 /// Read the workspace at `root` through `cargo metadata`.
 pub fn load(root: &Path) -> Result<(Vec<Crate>, Options), String> {
     let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -308,31 +502,24 @@ pub fn load(root: &Path) -> Result<(Vec<Crate>, Options), String> {
     }
     let meta: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     let packages = meta["packages"].as_array().cloned().unwrap_or_default();
-    let names: Vec<String> = packages.iter().filter_map(|p| p["name"].as_str().map(String::from)).collect();
-    let idents: BTreeSet<String> = names.iter().map(|n| n.replace('-', "_")).collect();
     let style = &meta["metadata"]["style"];
     let options = Options {
         contract_allow: style["contract-allow"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
         feature_folders: style["folders"].as_str() == Some("features"),
+        impl_recompile_limit: style["impl-recompile-limit"].as_u64().map(|limit| limit as usize),
     };
     let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let folder_of = |p: &Value| Path::new(p["manifest_path"].as_str().unwrap_or_default()).parent().unwrap_or(Path::new("")).to_path_buf();
+    let members: BTreeMap<PathBuf, String> = packages.iter().map(|p| (canonical(&folder_of(p)), p["name"].as_str().unwrap_or_default().to_string())).collect();
 
     let crates = packages
         .iter()
         .map(|p| {
             let name = p["name"].as_str().unwrap_or_default().to_string();
             let kind = p["metadata"]["style"]["kind"].as_str().and_then(Kind::parse);
-            let (mut workspace_deps, mut external_deps) = (Vec::new(), Vec::new());
-            for d in p["dependencies"].as_array().into_iter().flatten() {
-                let dep = d["name"].as_str().unwrap_or_default().to_string();
-                let dev = d["kind"].as_str() == Some("dev");
-                if names.contains(&dep) {
-                    workspace_deps.push((dep, dev));
-                } else if d["kind"].is_null() {
-                    external_deps.push(dep);
-                }
-            }
-            let folder = Path::new(p["manifest_path"].as_str().unwrap_or_default()).parent().unwrap_or(Path::new("")).to_path_buf();
+            let deps = dependencies(p["dependencies"].as_array().map(Vec::as_slice).unwrap_or_default(), &members);
+            let (workspace_deps, external_deps, idents) = (deps.workspace, deps.external, deps.idents);
+            let folder = folder_of(p);
             let dir = folder.strip_prefix(&root).unwrap_or(&folder).to_string_lossy().into_owned();
             let lib = fs::read_to_string(folder.join("src/lib.rs")).unwrap_or_default();
             let no_std = lib.lines().any(|l| l.trim() == "#![no_std]" || l.trim().starts_with("#![cfg_attr(not(") && l.contains("no_std")) && lib.lines().any(|l| l.trim() == "#![forbid(unsafe_code)]");
@@ -340,9 +527,11 @@ pub fn load(root: &Path) -> Result<(Vec<Crate>, Options), String> {
             let (mut files, mut reexports, mut statics) = (Vec::new(), Vec::new(), Vec::new());
             rust_files(&folder.join("src"), &mut files);
             files.sort();
-            for file in files {
-                let shown = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().into_owned();
-                scan(&fs::read_to_string(&file).unwrap_or_default(), &shown, &name.replace('-', "_"), &idents, &mut reexports, &mut statics);
+            let sources: Vec<(PathBuf, String)> = files.into_iter().map(|file| { let text = fs::read_to_string(&file).unwrap_or_default(); (file, text) }).collect();
+            let declared: BTreeSet<String> = sources.iter().flat_map(|(_, text)| modules(text)).collect();
+            for (file, text) in &sources {
+                let shown = file.strip_prefix(&root).unwrap_or(file).to_string_lossy().into_owned();
+                scan(text, &shown, &name.replace('-', "_"), &idents, &declared, &mut reexports, &mut statics);
             }
             Crate { name, kind, dir, workspace_deps, external_deps, no_std, reexports, statics }
         })
@@ -390,22 +579,41 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
         None => {}
     }
 
-    let mut errors = check(&crates, &options);
-    let recorded = fs::read_to_string(&budget).ok().map(|text| read_budget(&text));
-    if let Some(recorded) = &recorded {
-        errors.extend(over_budget(&now, recorded));
+    let errors = check_all(root, &crates, &options);
+    if errors.is_empty() && !budget.exists() {
+        println!("layout: no budget recorded yet: `cargo xtask layout --record`");
     }
+    report(crates.len(), &errors)
+}
+
+/// Every rule, over a workspace already [`load`]ed from `root`: what
+/// `cargo xtask layout` checks, as values. Empty means it follows them all.
+/// The budget is checked when `layout-budget.txt` exists.
+pub fn check_all(root: &Path, crates: &[Crate], options: &Options) -> Vec<String> {
+    let mut errors = check(crates, options);
+    errors.extend(conformance::check(&conformance::members(root, crates)));
+    let now = rebuilds(crates);
+    if let Ok(text) = fs::read_to_string(root.join(BUDGET_FILE)) {
+        errors.extend(over_budget(&now, &read_budget(&text)));
+    }
+    if let Some(limit) = options.impl_recompile_limit {
+        errors.extend(over_limit(crates, &now, limit));
+    }
+    errors
+}
+
+/// Print `errors` the way `cargo xtask layout` does, and the exit code to
+/// return: failure if there's any.
+pub fn report(crates: usize, errors: &[String]) -> ExitCode {
     if errors.is_empty() {
-        let budget = if recorded.is_some() { ", nothing recompiles more than recorded" } else { " (no budget recorded: `cargo xtask layout --record`)" };
-        println!("layout: {} crates, every dependency edge allowed{budget}", crates.len());
-        ExitCode::SUCCESS
-    } else {
-        for e in &errors {
-            eprintln!("layout: {e}");
-        }
-        eprintln!("layout: {} problem(s)", errors.len());
-        ExitCode::FAILURE
+        println!("layout: {crates} crates, every rule holds");
+        return ExitCode::SUCCESS;
     }
+    for e in errors {
+        eprintln!("layout: {e}");
+    }
+    eprintln!("layout: {} problem(s)", errors.len());
+    ExitCode::FAILURE
 }
 
 #[cfg(test)]
@@ -430,7 +638,7 @@ mod tests {
     fn with(extra: Crate) -> Vec<String> {
         let mut crates = base();
         crates.push(extra);
-        check(&crates, &Options { contract_allow: vec!["serde".into()], feature_folders: false })
+        check(&crates, &Options { contract_allow: vec!["serde".into()], ..Options::default() })
     }
 
     #[test]
@@ -452,6 +660,19 @@ mod tests {
     fn a_screen_depends_on_contracts_never_on_the_wiring() {
         assert_eq!(with(krate("mixer-view", Kind::Ui, &[("transport", false), ("transport-bar", false)])), Vec::<String>::new());
         assert_eq!(with(krate("mixer-view", Kind::Ui, &[("engine-assembly", false)])).len(), 1);
+    }
+
+    #[test]
+    fn a_conformance_suite_is_for_tests_only() {
+        let suite = krate("transport-conformance", Kind::Conformance, &[("transport", false)]);
+        let mut crates = base();
+        crates.push(suite);
+        crates.push(krate("transport-impl", Kind::Impl, &[("transport", false), ("transport-conformance", true)]));
+        assert_eq!(check(&crates, &Options::default()), Vec::<String>::new());
+        // Only tests use it: editing it rebuilds the tests that run it, and nothing past them.
+        assert_eq!(rebuilds(&crates)["transport-conformance"].iter().collect::<Vec<_>>(), ["transport-impl"]);
+        crates.push(krate("transport-other", Kind::Impl, &[("transport-conformance", false)]));
+        assert_eq!(check(&crates, &Options::default()).len(), 1, "not outside tests");
     }
 
     #[test]
@@ -487,7 +708,7 @@ mod tests {
         let workspace: BTreeSet<String> = ["daw", "daw_control", "daw_standalone"].iter().map(|s| s.to_string()).collect();
         let (mut reexports, mut statics) = (Vec::new(), Vec::new());
         let source = "pub mod rpc {\n    pub use daw_control::*;\n}\npub use std::sync::Arc;\nstatic DAW_INSTANCE: OnceLock<DawInstance> = OnceLock::new();\n// layout:allow(static) the one clock every test shares\nstatic CLOCK: OnceLock<u64> = OnceLock::new();\n#[cfg(test)]\nmod tests { pub use daw_standalone::Engine; }\n";
-        scan(source, "src/lib.rs", "daw", &workspace, &mut reexports, &mut statics);
+        scan(source, "src/lib.rs", "daw", &workspace, &BTreeSet::new(), &mut reexports, &mut statics);
         assert_eq!(reexports, [("daw_control".to_string(), "src/lib.rs:2".to_string())]);
         assert_eq!(statics, ["src/lib.rs:5"]);
 
@@ -503,8 +724,13 @@ mod tests {
         assert!(place(Kind::Impl, "features/dsp/reverb/reverb"));
         assert!(place(Kind::Contract, "features/dsp/reverb/reverb-params"));
         assert!(place(Kind::Library, "features/dsp/shared/dsp-core"));
-        assert!(place(Kind::Assembly, "apps/studio-engine") && place(Kind::App, "apps/engine"));
+        assert!(place(Kind::App, "apps/session") && place(Kind::App, "apps/session/web-engine"), "an app, and another program it ships");
+        assert!(place(Kind::Assembly, "apps/session/desktop-assembly") && place(Kind::Assembly, "apps/kf/assembly"));
         assert!(place(Kind::Tool, "xtask"));
+
+        assert!(!place(Kind::Assembly, "apps/session-assembly"), "an assembly sits in the app it wires");
+        assert!(!place(Kind::Assembly, "apps/session/engine"), "and says it's one");
+        assert!(!place(Kind::App, "apps/session/web/page"), "two levels at most");
 
         assert!(!place(Kind::Impl, "foundation/reverb"), "foundation holds contracts only");
         assert!(!place(Kind::Impl, "features/reverb/reverb"), "a feature sits inside an area");
@@ -528,5 +754,141 @@ mod tests {
         assert_eq!(errors.len(), 2, "{errors:?}");
         assert!(errors[0].starts_with("mixer-view: not in layout-budget.txt"));
         assert!(errors[1].starts_with("transport: editing it now recompiles 6 crates, was 5"));
+    }
+
+    fn placed(name: &str, kind: Kind, dir: &str, deps: &[(&str, bool)]) -> Crate {
+        Crate { dir: dir.into(), ..krate(name, kind, deps) }
+    }
+
+    /// Two apps, each on two platforms, sharing a feature: the layout for
+    /// several apps.
+    fn family() -> Vec<Crate> {
+        vec![
+            placed("transport", Kind::Contract, "features/session/transport/transport", &[]),
+            placed("transport-engine", Kind::Impl, "features/session/transport/transport-engine", &[("transport", false)]),
+            placed("transport-web", Kind::Impl, "features/session/transport/transport-web", &[("transport", false)]),
+            placed("session-desktop-assembly", Kind::Assembly, "apps/session/desktop-assembly", &[("transport-engine", false)]),
+            placed("session-web-assembly", Kind::Assembly, "apps/session/web-assembly", &[("transport-web", false)]),
+            placed("session-app", Kind::App, "apps/session", &[("session-desktop-assembly", false), ("session-web-assembly", false)]),
+            placed("ignition-desktop-assembly", Kind::Assembly, "apps/ignition/desktop-assembly", &[("transport-engine", false)]),
+            placed("ignition-web-assembly", Kind::Assembly, "apps/ignition/web-assembly", &[("transport-web", false)]),
+            placed("ignition", Kind::App, "apps/ignition", &[("ignition-desktop-assembly", false), ("ignition-web-assembly", false)]),
+        ]
+    }
+
+    fn folders() -> Options {
+        Options { feature_folders: true, impl_recompile_limit: Some(3), ..Options::default() }
+    }
+
+    #[test]
+    fn apps_share_features_each_through_its_own_assemblies() {
+        let crates = family();
+        assert_eq!(check(&crates, &folders()), Vec::<String>::new());
+        let now = rebuilds(&crates);
+        // Over the workspace the engine is under two assemblies and two apps…
+        assert_eq!(now["transport-engine"].len(), 4);
+        // …but one edit to it costs any one build an assembly and a binary.
+        assert_eq!(over_limit(&crates, &now, 2), Vec::<String>::new());
+        assert_eq!(builds(&crates)["ignition"].len(), 6, "the app, two assemblies, two implementations, a contract");
+    }
+
+    #[test]
+    fn an_app_uses_only_its_own_assemblies() {
+        let mut crates = family();
+        crates[8].workspace_deps.push(("session-desktop-assembly".into(), false));
+        assert_eq!(
+            check(&crates, &folders()),
+            ["ignition (app) -> session-desktop-assembly (assembly): another app's wiring. An app uses its own assemblies (apps/ignition/); to embed session, its assembly names session's implementations, through a contract ignition defines"]
+        );
+        // Another program an app ships uses the app's wiring too.
+        crates[8].workspace_deps.pop();
+        crates.push(placed("session-web-engine", Kind::App, "apps/session/web-engine", &[("session-web-assembly", false)]));
+        assert_eq!(check(&crates, &folders()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_implementation_over_the_cap_in_one_build_fails_even_when_recorded() {
+        let mut crates = family();
+        // Ignition built on Session's app: the transition every split goes through.
+        crates[8].workspace_deps.push(("session-app".into(), false));
+        let now = rebuilds(&crates);
+        assert_eq!(over_budget(&now, &read_budget(&budget_text(&now))), Vec::<String>::new(), "recorded on purpose");
+        let errors = over_limit(&crates, &now, 3);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(
+            errors[0],
+            "transport-engine: an implementation, and editing it recompiles 4 crates, more than impl-recompile-limit (3): ignition, ignition-desktop-assembly, session-app, session-desktop-assembly. Measured in ignition's build: above an implementation should be one of the app's own assemblies and its binary"
+        );
+        // An app on an app is also an edge the table refuses.
+        assert_eq!(check(&crates, &folders()).len(), 1);
+        // A contract is wide by nature: the cap is for implementations.
+        assert!(now["transport"].len() > 3);
+    }
+
+    #[test]
+    fn an_implementation_in_no_build_is_held_to_the_workspace_count() {
+        let crates = vec![
+            krate("transport", Kind::Contract, &[]),
+            krate("transport-engine", Kind::Impl, &[("transport", false)]),
+            krate("one-assembly", Kind::Assembly, &[("transport-engine", false)]),
+            krate("two-assembly", Kind::Assembly, &[("transport-engine", false)]),
+        ];
+        let errors = over_limit(&crates, &rebuilds(&crates), 1);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].ends_with("Measured over the workspace: no app is built from it: above an implementation should be one of the app's own assemblies and its binary"), "{errors:?}");
+    }
+
+    #[test]
+    fn an_implementation_used_only_by_tests_still_costs_what_it_rebuilds() {
+        let mut crates = base();
+        crates.push(krate("rig-engine", Kind::Impl, &[("transport", false)]));
+        // An assembly that exists for its tests, and an app on it.
+        crates.push(krate("test-assembly", Kind::Assembly, &[("rig-engine", true)]));
+        crates.push(krate("rig", Kind::App, &[("test-assembly", false)]));
+        let now = rebuilds(&crates);
+        assert_eq!(now["rig-engine"].iter().collect::<Vec<_>>(), ["test-assembly"], "its tests rebuild, and nothing is built on tests");
+        // A crate's own tests, reached through a crate built on it, aren't another crate.
+        crates.push(krate("transport-fake-user", Kind::Fake, &[("transport-fake", false)]));
+        crates[2].workspace_deps.push(("transport-fake-user".into(), true));
+        assert!(!rebuilds(&crates)["transport-fake"].contains("transport-fake"));
+    }
+
+    #[test]
+    fn a_member_is_known_by_its_folder_not_its_name() {
+        let members: BTreeMap<PathBuf, String> = [(PathBuf::from("/w/foundation/time"), "time".to_string())].into();
+        let deps: Vec<Value> = serde_json::from_str(
+            r#"[
+                {"name": "time", "source": "registry+https://github.com/rust-lang/crates.io-index", "kind": null},
+                {"name": "time", "rename": "clock", "path": "/w/foundation/time", "kind": null},
+                {"name": "time", "path": "/w/foundation/time", "kind": "dev"},
+                {"name": "serde", "source": "registry+https://github.com/rust-lang/crates.io-index", "kind": "dev"}
+            ]"#,
+        )
+        .unwrap();
+        let sorted = dependencies(&deps, &members);
+        assert_eq!(sorted.workspace, [("time".to_string(), false), ("time".to_string(), true)]);
+        assert_eq!(sorted.external, ["time"]);
+        assert_eq!(sorted.idents.iter().collect::<Vec<_>>(), ["clock"]);
+    }
+
+    #[test]
+    fn check_all_hands_back_every_rule_as_values() {
+        let mut crates = base();
+        crates.push(krate("edit-engine", Kind::Impl, &[("transport-engine", false)]));
+        let options = Options { impl_recompile_limit: Some(1), ..Options::default() };
+        let errors = check_all(Path::new("/nonexistent"), &crates, &options);
+        assert!(errors.iter().any(|e| e.starts_with("edit-engine (impl) -> transport-engine")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.starts_with("transport-engine: an implementation")), "{errors:?}");
+    }
+
+    #[test]
+    fn a_module_of_the_crate_is_not_a_crate_of_the_workspace() {
+        let workspace: BTreeSet<String> = ["lyrics", "time"].iter().map(|s| s.to_string()).collect();
+        let source = "mod lyrics;\npub(crate) mod time {\n}\npub use lyrics::Line;\npub use time::Bar;\npub use self::lyrics::Verse;\npub use ::lyrics::Song;\n";
+        let declared: BTreeSet<String> = modules(source).collect();
+        assert_eq!(declared.iter().collect::<Vec<_>>(), ["lyrics", "time"]);
+        let (mut reexports, mut statics) = (Vec::new(), Vec::new());
+        scan(source, "src/lib.rs", "music", &workspace, &declared, &mut reexports, &mut statics);
+        assert_eq!(reexports, [("lyrics".to_string(), "src/lib.rs:7".to_string())], "only `::lyrics` names the crate");
     }
 }

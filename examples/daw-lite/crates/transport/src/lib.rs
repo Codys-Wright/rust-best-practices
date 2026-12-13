@@ -17,6 +17,8 @@ pub type Micros = u64;
 /// The transport, as everything outside the engine sees it: the server, an
 /// output, a test. Code that holds a [`TransportRef`] never rebuilds when the
 /// engine changes, and a test hands it a `FakeTransport`.
+// conformance:none. One implementation (the engine), whose own tests hold the
+// transport's rules; the fake the macro makes has no behaviour to check.
 #[architect::service(fake)]
 pub trait Transport {
     /// Run an action. **Every** front end comes through here: the UI, the

@@ -1,10 +1,10 @@
 # The crate-layout check from the style guide, for any workspace's xtask:
 #
-#   layout = { git = "…/rust-best-practices", package = "layout" }   # or a path
+#   layout = { git = "https://github.com/Codys-Wright/rust-best-practices", rev = "<sha>", package = "layout" }   # or a path
 #   // in xtask's main:  ["layout", rest @ ..] => layout::main(workspace_root, rest),
 [package]
 name = "layout"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "Checks a workspace against the style guide's crate layout: kinds, allowed edges, folders, re-exports, and how much each edit recompiles"

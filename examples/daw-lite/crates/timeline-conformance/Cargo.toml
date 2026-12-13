@@ -1,0 +1,12 @@
+[package]
+name = "timeline-conformance"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "What every SharedTimeline promises, as tests each implementation runs"
+
+[package.metadata.style]
+kind = "conformance"
+
+[dependencies]
+timeline.workspace = true
