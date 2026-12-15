@@ -125,6 +125,7 @@ Read: `observability/performance.md`.
 ## Tests
 
 - Does each crate have the tests its kind owes (the table in `testing/_index.md`): rules with plain values, consumers against fakes, gestures as pure functions, processors by hand with the allocator counting?
+- Are the crate's tests **modules of its library** (`#[cfg(test)] mod tests;`, files in `src/tests/`), one test program per crate? Only a test that starts a whole app, crosses processes or machines, or takes seconds is in `tests/integration/main.rs`, with `#[ignore = "integration: …"]`.
 - Does every implementation of a contract, fakes included, run the same **conformance** tests?
 - For a port: were the old tests ported first, and does the crate have at least the tests it had?
 - Was each new check seen to **fail** once, for the right reason?

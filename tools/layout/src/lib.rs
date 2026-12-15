@@ -527,6 +527,8 @@ pub fn load(root: &Path) -> Result<(Vec<Crate>, Options), String> {
             let (mut files, mut reexports, mut statics) = (Vec::new(), Vec::new(), Vec::new());
             rust_files(&folder.join("src"), &mut files);
             files.sort();
+            // A crate's own tests (`src/tests.rs`, `src/tests/**`) are test code, not part of what it offers.
+            files.retain(|file| !file.strip_prefix(&folder).is_ok_and(|inner| conformance::is_test_file(&inner.to_string_lossy())));
             let sources: Vec<(PathBuf, String)> = files.into_iter().map(|file| { let text = fs::read_to_string(&file).unwrap_or_default(); (file, text) }).collect();
             let declared: BTreeSet<String> = sources.iter().flat_map(|(_, text)| modules(text)).collect();
             for (file, text) in &sources {

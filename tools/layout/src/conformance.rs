@@ -45,9 +45,17 @@ impl Member {
         self.deps.iter().any(|(dep, is_dev)| dep == name && *is_dev == dev)
     }
 
+    /// The crate's own code: `src/`, not the tests it keeps there (`src/tests.rs`, `src/tests/`), whose
+    /// test plug-ins and fakes aren't implementations of anything the crate offers.
     fn sources(&self) -> impl Iterator<Item = &str> {
-        self.files.iter().filter(|(path, _)| path.starts_with("src/")).map(|(_, text)| text.as_str())
+        self.files.iter().filter(|(path, _)| path.starts_with("src/") && !is_test_file(path)).map(|(_, text)| text.as_str())
     }
+}
+
+/// Whether `path` (relative to the crate) is a test module of the library: tests live in `src/tests.rs` and
+/// `src/tests/`, one test program per crate.
+pub fn is_test_file(path: &str) -> bool {
+    path == "src/tests.rs" || path.starts_with("src/tests/")
 }
 
 /// `timeline-conformance` → `timeline_conformance`, as Rust names it.
@@ -230,6 +238,30 @@ mod tests {
         let mut members = base();
         change(&mut members);
         check(&members)
+    }
+
+    #[test]
+    fn a_suite_run_from_the_librarys_own_tests_counts() {
+        let errors = with(|m| {
+            m[2].files = vec![
+                ("src/lib.rs".into(), "impl SharedTimeline for FakeTimeline {".into()),
+                ("src/tests/conformance.rs".into(), RUNS_IT.into()),
+            ]
+        });
+        assert_eq!(errors, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_test_plug_in_in_the_librarys_tests_is_not_an_implementation() {
+        let errors = with(|m| {
+            m.push(member(
+                "engine",
+                Kind::Impl,
+                &[("timeline", false)],
+                &[("src/lib.rs", "pub struct Engine;"), ("src/tests/plug.rs", "impl timeline::SharedTimeline for Plug {")],
+            ))
+        });
+        assert_eq!(errors, Vec::<String>::new());
     }
 
     #[test]
