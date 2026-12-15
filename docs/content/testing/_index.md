@@ -35,6 +35,25 @@ Code moved from an older codebase isn't done when it compiles. It's done when th
 
 A ported crate with fewer tests than it had before is a regression, however much shorter it is.
 
+## Where tests live: one program per crate
+
+Every file in a crate's `tests/` folder is linked into its own program, with its own copy of the crate and every dependency. Two hundred crates with three test files each is six hundred links, and a fresh `target/debug/deps` that is mostly the same code six hundred times. So a crate's tests are **modules of the library**, compiled into the one test program the library already has:
+
+```rust
+// src/lib.rs
+#[cfg(test)]
+mod tests;   // src/tests.rs declares the modules; each lives in src/tests/<name>.rs
+```
+
+- Helpers shared by those tests go in `src/tests/common.rs`, not `tests/common/`.
+- A test reaches the crate with `use crate::…`, and private items too.
+- **The exception is a test that starts a whole app, crosses processes or machines (a relay, a phone link, two studios recording together, a sandboxed plug-in process), or takes more than a few seconds.** Those live in `tests/integration/main.rs`, one program per app crate, each marked `#[ignore = "integration: <what it needs>"]`. `just test-integration` runs them with `--run-ignored only`; `just test` leaves them out.
+- A binary-only crate keeps its tests in the binary (`src/main.rs` has `mod tests;`) or moves the logic into a library.
+- Only one `#[global_allocator]` exists per program, so the tests that count allocations share one, in `src/tests/`.
+- Tests that share a program share its statics and threads. A test that starts a thread or an engine stops it when it ends; a leak that process exit used to hide now builds up across the whole run.
+
+`cargo xtask layout` treats `src/tests.rs` and `src/tests/` as test code: a test plug-in there is not an implementation of its contract, and a static there is not process-wide state of the crate.
+
 ## Shared state
 
 Anything several devices hold a copy of has a convergence test: many copies, edits at random, messages lost on purpose, and every copy identical at the end. daw-lite's runs 100 copies and 600 edits with a fifth of the messages lost, in under five seconds.
